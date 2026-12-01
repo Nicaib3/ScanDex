@@ -14,14 +14,14 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        app:layout_constraintGuide_percent="0.118" />
+        app:layout_constraintGuide_percent="0.060" />
 
     <androidx.constraintlayout.widget.Guideline
         android:id="@+id/glCameraBottom"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        app:layout_constraintGuide_percent="0.752" />
+        app:layout_constraintGuide_percent="0.772" />
 
     <androidx.constraintlayout.widget.Guideline
         android:id="@+id/glBtnTop"
@@ -78,21 +78,13 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
-    <!-- Pantalla de la cámara: centrada entre la tapa superior y el panel inferior sin recortes -->
+    <!-- Pantalla de la cámara: cubre todo el espacio negro entre la tapa superior y el panel inferior -->
     <FrameLayout
         android:id="@+id/cameraFrame"
         android:layout_width="0dp"
         android:layout_height="0dp"
-        android:layout_marginStart="24dp"
-        android:layout_marginTop="8dp"
-        android:layout_marginEnd="24dp"
-        android:layout_marginBottom="8dp"
-        android:background="#E0E0E0"
-        android:padding="10dp"
-        app:layout_constrainedHeight="true"
-        app:layout_constrainedWidth="true"
+        android:background="#000000"
         app:layout_constraintBottom_toTopOf="@id/glCameraBottom"
-        app:layout_constraintDimensionRatio="3:4"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/glCameraTop">
