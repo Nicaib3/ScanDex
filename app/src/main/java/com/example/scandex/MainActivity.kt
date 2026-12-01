@@ -139,10 +139,6 @@ class   MainActivity : AppCompatActivity() {
                 }
 
                 PokemonEncounterStore.registerEncounter(this, res.pokemonId)
-                val pct = (res.similitudDirecta * 100).toInt()
-                runOnUiThread {
-                    Toast.makeText(this, "¡${res.nombrePokemon} ($pct%)! Cargando ficha…", Toast.LENGTH_SHORT).show()
-                }
 
                 // Descargar la ficha completa ANTES de abrirla, para que se vea ya terminada
                 val fichaLista = try {
