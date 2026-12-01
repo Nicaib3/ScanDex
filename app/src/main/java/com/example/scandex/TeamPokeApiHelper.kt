@@ -1,11 +1,6 @@
 package com.example.scandex
 
-import org.json.JSONArray
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 
 data class TeamStatsSummary(
     val hp: Int = 0,
@@ -32,14 +27,8 @@ internal data class TypeDamageRelations(
     val doubleTo: Set<String>
 )
 
-/** Consultas y cálculos de estadísticas/tipos para equipos (separado de PokeApiService.kt). */
+/** Consultas y cálculos locales de estadísticas/tipos para equipos (100% offline). */
 internal object TeamPokeApiHelper {
-
-    private const val BASE_URL = "https://pokeapi.co/api/v2"
-    private const val TIMEOUT_MS = 10_000
-
-    private val memberCache = ConcurrentHashMap<Int, PokemonTeamMember>()
-    private val typeCache = ConcurrentHashMap<String, TypeDamageRelations>()
 
     private val typeColors = mapOf(
         "NORMAL" to 0xFFA8A77A.toInt(), "FIRE" to 0xFFEE8130.toInt(), "WATER" to 0xFF6390F0.toInt(),
@@ -53,44 +42,9 @@ internal object TeamPokeApiHelper {
     fun colorIntForType(type: String): Int =
         typeColors[type.trim().uppercase(Locale.US)] ?: 0xFFA8A77A.toInt()
 
-    fun fetchTeamMember(pokemonId: Int): PokemonTeamMember {
-        memberCache[pokemonId]?.let { return it }
-
-        val json = getJson("$BASE_URL/pokemon/$pokemonId")
-        val name = json.getString("name").replaceFirstChar { it.titlecase(Locale.US) }
-
-        val typesArr = json.getJSONArray("types")
-        val types = List(typesArr.length()) { i ->
-            typesArr.getJSONObject(i).getJSONObject("type").getString("name").uppercase(Locale.US)
-        }
-
-        val sprites = json.optJSONObject("sprites")
-        val spriteUrl = sprites?.optJSONObject("other")?.optJSONObject("official-artwork")
-            ?.optString("front_default")?.takeIf { it.isNotBlank() && it != "null" }
-            ?: sprites?.optString("front_default")?.takeIf { it.isNotBlank() && it != "null" }
-
-        val stats = mutableMapOf<String, Int>()
-        val statsArr = json.optJSONArray("stats")
-        if (statsArr != null) {
-            for (i in 0 until statsArr.length()) {
-                val item = statsArr.getJSONObject(i)
-                stats[item.getJSONObject("stat").getString("name")] = item.optInt("base_stat", 0)
-            }
-        }
-
-        return PokemonTeamMember(
-            pokemonId = pokemonId,
-            name = name,
-            spriteUrl = spriteUrl,
-            types = types,
-            hp = stats["hp"] ?: 0,
-            attack = stats["attack"] ?: 0,
-            defense = stats["defense"] ?: 0,
-            spAttack = stats["special-attack"] ?: 0,
-            spDefense = stats["special-defense"] ?: 0,
-            speed = stats["speed"] ?: 0
-        ).also { memberCache[pokemonId] = it }
-    }
+    fun fetchTeamMember(pokemonId: Int): PokemonTeamMember =
+        LocalPokedexStore.getTeamMember(pokemonId)
+            ?: throw IllegalStateException("Pokémon #$pokemonId no disponible en la Pokédex local")
 
     fun calculateTeamStats(members: List<PokemonTeamMember>) = TeamStatsSummary(
         hp = members.sumOf { it.hp },
@@ -103,7 +57,11 @@ internal object TeamPokeApiHelper {
 
     fun fetchTeamTypeBalance(members: List<PokemonTeamMember>): TeamTypeBalance {
         if (members.isEmpty()) return TeamTypeBalance()
-        val relations = members.flatMap { it.types }.distinct().associateWith { fetchTypeRelations(it) }
+        val relations = members
+            .flatMap { it.types }
+            .distinct()
+            .mapNotNull { type -> PokemonTypeChart.relationsFor(type)?.let { type to it } }
+            .toMap()
         return computeTypeBalance(members, relations)
     }
 
@@ -136,35 +94,5 @@ internal object TeamPokeApiHelper {
             weaknesses = weaknessCounts.entries.sortedWith(comparator).take(3).map { TypeCountEntry(it.key, it.value) },
             strengths = strengthCounts.entries.sortedWith(comparator).take(3).map { TypeCountEntry(it.key, it.value) }
         )
-    }
-
-    private fun fetchTypeRelations(type: String): TypeDamageRelations {
-        val key = type.uppercase(Locale.US)
-        typeCache[key]?.let { return it }
-
-        val rel = getJson("$BASE_URL/type/${type.lowercase(Locale.US)}").getJSONObject("damage_relations")
-        return TypeDamageRelations(
-            doubleFrom = toTypeSet(rel.optJSONArray("double_damage_from")),
-            halfFrom = toTypeSet(rel.optJSONArray("half_damage_from")),
-            noFrom = toTypeSet(rel.optJSONArray("no_damage_from")),
-            doubleTo = toTypeSet(rel.optJSONArray("double_damage_to"))
-        ).also { typeCache[key] = it }
-    }
-
-    private fun toTypeSet(arr: JSONArray?): Set<String> =
-        if (arr == null) emptySet()
-        else (0 until arr.length()).map { arr.getJSONObject(it).getString("name").uppercase(Locale.US) }.toSet()
-
-    private fun getJson(endpoint: String): JSONObject {
-        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            connectTimeout = TIMEOUT_MS
-            readTimeout = TIMEOUT_MS
-        }
-        return try {
-            check(conn.responseCode == HttpURLConnection.HTTP_OK) { "HTTP ${conn.responseCode}" }
-            JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-        } finally {
-            conn.disconnect()
-        }
     }
 }

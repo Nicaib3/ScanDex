@@ -127,7 +127,11 @@ internal class LocalEncounterStorage(
 ) {
     private val encryptedFile = EncryptedAppFile(file, throwOnCorruption, onCorruption, keyProvider)
     private val lock = Any()
+    @Volatile
     private var cache: MutableMap<Int, PokemonEncounter>? = null
+
+    val isLoaded: Boolean
+        get() = cache != null
 
     fun preload() {
         synchronized(lock) { loadLocked() }
@@ -242,6 +246,9 @@ object PokemonEncounterStore {
 
     @Volatile
     private var storage: LocalEncounterStorage? = null
+
+    val isLoaded: Boolean
+        get() = storage?.isLoaded == true
 
     fun preload(context: Context) = getStorage(context).preload()
 

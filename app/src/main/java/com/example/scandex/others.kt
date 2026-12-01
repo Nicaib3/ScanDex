@@ -8,11 +8,10 @@ import android.text.TextWatcher
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
-import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -22,21 +21,26 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 class others : AppCompatActivity() {
 
-    private lateinit var othersContainer: LinearLayout
+    private lateinit var rvOthers: RecyclerView
     private lateinit var progressBar: ProgressBar
     private lateinit var etSearch: EditText
     private lateinit var btnFilter: TextView
     private lateinit var tvEmpty: TextView
 
     private val executor = Executors.newFixedThreadPool(4)
+    private val filterGen = AtomicInteger(0)
     private var allEntries: List<OtherEntrySummary> = emptyList()
     private var currentFilter: OtherEntryType? = null
     private var currentQuery: String = ""
-    private var visibleLimit: Int = PAGE_SIZE
+
+    private lateinit var adapter: OthersAdapter
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -48,13 +52,18 @@ class others : AppCompatActivity() {
             insets
         }
 
-        othersContainer = findViewById(R.id.othersContainer)
+        rvOthers = findViewById(R.id.rvOthers)
         progressBar = findViewById(R.id.progressBarOthers)
         etSearch = findViewById(R.id.etSearchOthers)
         btnFilter = findViewById(R.id.btnFilterOthers)
         tvEmpty = findViewById(R.id.tvEmptyOthers)
+        findViewById<View>(R.id.btnBack).setOnClickListener { finish() }
 
-        othersContainer.removeAllViews()
+        adapter = OthersAdapter()
+        rvOthers.layoutManager = LinearLayoutManager(this)
+        rvOthers.setHasFixedSize(true)
+        rvOthers.setItemViewCacheSize(14)
+        rvOthers.adapter = adapter
 
         configurarFiltro()
         configurarBusqueda()
@@ -82,7 +91,6 @@ class others : AppCompatActivity() {
                             btnFilter.text = "Todos  ▾"
                         }
                     }
-                    visibleLimit = PAGE_SIZE
                     renderFilteredList()
                     true
                 }
@@ -109,13 +117,20 @@ class others : AppCompatActivity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
                 currentQuery = s?.toString().orEmpty()
-                visibleLimit = PAGE_SIZE
                 renderFilteredList()
             }
         })
     }
 
     private fun cargarCatalogo() {
+        if (OthersApiHelper.isLoaded) {
+            progressBar.visibility = View.GONE
+            tvEmpty.visibility = View.GONE
+            allEntries = OthersApiHelper.fetchAllEntries()
+            applyFilteredEntries(allEntries)
+            return
+        }
+
         progressBar.visibility = View.VISIBLE
         tvEmpty.visibility = View.GONE
         executor.execute {
@@ -131,21 +146,42 @@ class others : AppCompatActivity() {
                 enPantalla {
                     progressBar.visibility = View.GONE
                     tvEmpty.visibility = View.VISIBLE
-                    tvEmpty.text = "No se pudo conectar con la PokéAPI."
-                    Toast.makeText(this, "No se pudo conectar con la PokéAPI", Toast.LENGTH_LONG).show()
+                    tvEmpty.text = "No se pudo cargar el catálogo local."
+                    Toast.makeText(this, "No se pudo cargar el catálogo local", Toast.LENGTH_LONG).show()
                 }
             }
         }
     }
 
     private fun renderFilteredList() {
-        val filtered = OthersApiHelper.filterEntries(allEntries, currentFilter, currentQuery)
-        othersContainer.removeAllViews()
+        val snapshot = allEntries
+        val filter = currentFilter
+        val query = currentQuery
+        val gen = filterGen.incrementAndGet()
 
+        if (filter == null && query.isBlank()) {
+            applyFilteredEntries(snapshot)
+            return
+        }
+
+        // Filtrar 2,537 entradas fuera del hilo UI para no perder frames al escribir
+        executor.execute {
+            val filtered = OthersApiHelper.filterEntries(snapshot, filter, query)
+            if (filterGen.get() != gen) return@execute
+            enPantalla {
+                if (filterGen.get() == gen) {
+                    applyFilteredEntries(filtered)
+                }
+            }
+        }
+    }
+
+    private fun applyFilteredEntries(filtered: List<OtherEntrySummary>) {
         if (filtered.isEmpty()) {
+            adapter.submitEntries(emptyList())
             tvEmpty.visibility = View.VISIBLE
             tvEmpty.text = if (allEntries.isEmpty()) {
-                "No se pudo conectar con la PokéAPI."
+                "No se pudo cargar el catálogo local."
             } else {
                 "No se encontraron resultados."
             }
@@ -153,99 +189,98 @@ class others : AppCompatActivity() {
         }
 
         tvEmpty.visibility = View.GONE
-        val inflater = LayoutInflater.from(this)
-        val page = filtered.take(visibleLimit)
+        adapter.submitEntries(filtered)
+    }
 
-        for (entry in page) {
-            val card = inflater.inflate(R.layout.item_other, othersContainer, false)
-            val ivIcon = card.findViewById<ImageView>(R.id.ivOtherIcon)
-            val tvName = card.findViewById<TextView>(R.id.tvOtherName)
-            val tvCategory = card.findViewById<TextView>(R.id.tvOtherCategory)
+    private inner class OtherViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        val ivIcon: ImageView = itemView.findViewById(R.id.ivOtherIcon)
+        val tvName: TextView = itemView.findViewById(R.id.tvOtherName)
+        val tvCategory: TextView = itemView.findViewById(R.id.tvOtherCategory)
+        @Volatile
+        var boundSpriteUrl: String? = null
+    }
 
+    private inner class OthersAdapter : RecyclerView.Adapter<OtherViewHolder>() {
+
+        private var entries: List<OtherEntrySummary> = emptyList()
+
+        init {
+            setHasStableIds(true)
+        }
+
+        fun submitEntries(newEntries: List<OtherEntrySummary>) {
+            entries = newEntries
+            notifyDataSetChanged()
+        }
+
+        override fun getItemId(position: Int): Long {
+            val e = entries[position]
+            val prefix = if (e.type == OtherEntryType.ABILITY) 1_000_000L else 0L
+            return prefix + e.id.toLong()
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): OtherViewHolder {
+            val view = LayoutInflater.from(parent.context)
+                .inflate(R.layout.item_other, parent, false)
+            val holder = OtherViewHolder(view)
+            holder.itemView.setOnClickListener {
+                val pos = holder.bindingAdapterPosition
+                if (pos != RecyclerView.NO_POSITION) {
+                    mostrarDialogoDetalle(OthersApiHelper.fetchEntryDetail(entries[pos]))
+                }
+            }
+            return holder
+        }
+
+        override fun getItemCount(): Int = entries.size
+
+        override fun onBindViewHolder(holder: OtherViewHolder, position: Int) {
+            val entry = entries[position]
             val cached = OthersApiHelper.getCachedDetail(entry.url)
-            tvName.text = cached?.let { formatTitle(it.localizedName, it.displayName) } ?: entry.displayName
-            tvCategory.text = entry.type.label
-            val badgeColor = if (entry.type == OtherEntryType.ITEM) COLOR_ITEM_BADGE else COLOR_ABILITY_BADGE
-            ViewCompat.setBackgroundTintList(tvCategory, ColorStateList.valueOf(badgeColor))
+            holder.tvName.text = cached?.let { formatTitle(it.localizedName, it.displayName) } ?: entry.displayName
+            holder.tvCategory.text = entry.type.label
+            ViewCompat.setBackgroundTintList(
+                holder.tvCategory,
+                if (entry.type == OtherEntryType.ITEM) ITEM_BADGE_TINT else ABILITY_BADGE_TINT
+            )
 
             if (entry.type == OtherEntryType.ABILITY) {
-                ivIcon.visibility = View.GONE
+                holder.boundSpriteUrl = null
+                holder.ivIcon.visibility = View.GONE
+                holder.ivIcon.setImageDrawable(null)
             } else {
-                ivIcon.visibility = View.VISIBLE
-                cargarIcono(ivIcon, cached?.spriteUrl ?: entry.spriteUrl)
-            }
-
-            card.setOnClickListener {
-                abrirDetalle(entry, tvName, ivIcon)
-            }
-            othersContainer.addView(card)
-        }
-
-        if (filtered.size > visibleLimit) {
-            val btnMore = Button(this).apply {
-                text = "Cargar más (${filtered.size - visibleLimit} restantes)"
-                setOnClickListener {
-                    visibleLimit += PAGE_SIZE
-                    renderFilteredList()
-                }
-            }
-            othersContainer.addView(btnMore)
-        }
-    }
-
-    private fun cargarIcono(imageView: ImageView, spriteUrl: String?) {
-        if (spriteUrl.isNullOrBlank()) {
-            imageView.setImageResource(R.mipmap.ic_launcher)
-            return
-        }
-        imageView.tag = spriteUrl
-        imageView.setImageResource(R.mipmap.ic_launcher)
-
-        executor.execute {
-            val bitmap = try {
-                OthersApiHelper.downloadSprite(spriteUrl)
-            } catch (_: Exception) {
-                null
-            } ?: return@execute
-
-            enPantalla {
-                if (imageView.tag == spriteUrl) {
-                    imageView.setImageBitmap(bitmap)
-                }
+                holder.ivIcon.visibility = View.VISIBLE
+                bindIcon(holder, cached?.spriteUrl ?: entry.spriteUrl)
             }
         }
-    }
 
-    private fun abrirDetalle(entry: OtherEntrySummary, tvName: TextView, ivIcon: ImageView) {
-        val cached = OthersApiHelper.getCachedDetail(entry.url)
-        if (cached != null) {
-            mostrarDialogoDetalle(cached)
-            return
+        override fun onViewRecycled(holder: OtherViewHolder) {
+            super.onViewRecycled(holder)
+            holder.boundSpriteUrl = null
+            holder.ivIcon.setImageDrawable(null)
         }
 
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(entry.displayName)
-            .setMessage("Cargando información...")
-            .setPositiveButton("Cerrar", null)
-            .show()
+        private fun bindIcon(holder: OtherViewHolder, spriteUrl: String?) {
+            holder.boundSpriteUrl = spriteUrl
+            if (spriteUrl.isNullOrBlank()) {
+                holder.ivIcon.setImageResource(R.mipmap.ic_launcher)
+                return
+            }
 
-        executor.execute {
-            try {
-                val detail = OthersApiHelper.fetchEntryDetail(entry)
+            val cached = PokemonImageCache.getFromMemory(spriteUrl, 96)
+            if (cached != null) {
+                holder.ivIcon.setImageBitmap(cached)
+                return
+            }
+
+            holder.ivIcon.setImageDrawable(null)
+            executor.execute {
+                if (holder.boundSpriteUrl != spriteUrl) return@execute
+                val bitmap = runCatching { OthersApiHelper.downloadSprite(spriteUrl) }.getOrNull()
+                    ?: return@execute
                 enPantalla {
-                    tvName.text = formatTitle(detail.localizedName, detail.displayName)
-                    if (detail.type == OtherEntryType.ITEM && !detail.spriteUrl.isNullOrBlank()) {
-                        cargarIcono(ivIcon, detail.spriteUrl)
-                    }
-                    if (dialog.isShowing) {
-                        dialog.setTitle(formatTitle(detail.localizedName, detail.displayName))
-                        dialog.setMessage("${detail.subtitle}\n\n${detail.description}")
-                    }
-                }
-            } catch (_: Exception) {
-                enPantalla {
-                    if (dialog.isShowing) {
-                        dialog.setMessage("No se pudo cargar la información desde PokéAPI.")
+                    if (holder.boundSpriteUrl == spriteUrl) {
+                        holder.ivIcon.setImageBitmap(bitmap)
                     }
                 }
             }
@@ -273,13 +308,13 @@ class others : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        rvOthers.adapter = null
         executor.shutdownNow()
     }
 
     companion object {
         private const val TAG = "OthersActivity"
-        private const val PAGE_SIZE = 60
-        private val COLOR_ITEM_BADGE = Color.parseColor("#EE8130")
-        private val COLOR_ABILITY_BADGE = Color.parseColor("#6390F0")
+        private val ITEM_BADGE_TINT = ColorStateList.valueOf(Color.parseColor("#EE8130"))
+        private val ABILITY_BADGE_TINT = ColorStateList.valueOf(Color.parseColor("#6390F0"))
     }
 }

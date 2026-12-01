@@ -65,13 +65,17 @@ class   MainActivity : AppCompatActivity() {
         previewView = findViewById(R.id.cameraPreview)
         btnCapture = findViewById(R.id.btnCapture)
         previewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-        // Cargar el motor en segundo plano para no congelar la pantalla
+        // Cargar el motor en segundo plano con prioridad baja para no competir con la UI ni otras pantallas
         Thread {
             val motor = PokemonEmbedder(this)
             val total = motor.cargarSecuenciasDesdeJson("secuencias_pokedex.json")
             pokemonEmbedder = motor
             Log.d(TAG, "ScanDex lista ($total Pokémon)")
-        }.start()
+        }.apply {
+            name = "ScanDex-EmbedderInit"
+            priority = Thread.MIN_PRIORITY
+            start()
+        }
         btnCapture.setOnClickListener { scanAndCapturePokemon() }
 
         mapOf(
@@ -163,7 +167,7 @@ class   MainActivity : AppCompatActivity() {
                     } else {
                         Toast.makeText(
                             this,
-                            "¡${res.nombrePokemon} registrado! No se pudo cargar la ficha. Revisa tu conexión a internet.",
+                            "¡${res.nombrePokemon} registrado! No se pudo cargar la ficha local.",
                             Toast.LENGTH_LONG
                         ).show()
                     }

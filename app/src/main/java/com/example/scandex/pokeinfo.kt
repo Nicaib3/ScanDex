@@ -1,6 +1,5 @@
 package com.example.scandex
 
-import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
@@ -30,6 +29,8 @@ class pokeinfo : AppCompatActivity() {
 
     private val executor: ExecutorService = Executors.newFixedThreadPool(4)
     private val moveDetailsCache = ConcurrentHashMap<String, PokemonMoveDetail>()
+    private var pendingMoves: List<PokemonMoveSummary> = emptyList()
+    private var movesRendered = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,6 +45,7 @@ class pokeinfo : AppCompatActivity() {
         }
 
         val pokemonId = intent.getIntExtra("pokemonId", 658)
+        findViewById<View>(R.id.btnBack).setOnClickListener { finish() }
         mostrarDatosIniciales(mainScrollView, pokemonId)
         configurarTabs()
         cargarPokemon(pokemonId, mainScrollView)
@@ -78,6 +80,10 @@ class pokeinfo : AppCompatActivity() {
             cambiarTab(btnTabInfo, btnTabMovimientos, layoutInfo, layoutMovimientos)
         }
         btnTabMovimientos.setOnClickListener {
+            if (!movesRendered && pendingMoves.isNotEmpty()) {
+                movesRendered = true
+                mostrarMovimientos(pendingMoves)
+            }
             cambiarTab(btnTabMovimientos, btnTabInfo, layoutMovimientos, layoutInfo)
         }
     }
@@ -97,14 +103,51 @@ class pokeinfo : AppCompatActivity() {
     }
 
     private fun cargarPokemon(pokemonId: Int, mainScrollView: ScrollView) {
-        // Si la ficha ya se descargó (p. ej. desde el escáner), se pinta al instante
+        // Si la ficha completa ya está en caché (p. ej. desde el escáner), se pinta al instante
         val fichaEnCache = PokeApiService.fichaEnCache(pokemonId)
         if (fichaEnCache != null) {
             mostrarFicha(mainScrollView, fichaEnCache)
             return
         }
 
-        // Si no (p. ej. desde la biblioteca), se descarga como antes
+        // Si el JSON ya está en RAM, pintamos todos los textos al instante (0 ms) y decodificamos imágenes en background
+        val localInfo = if (LocalPokedexStore.isLoaded) LocalPokedexStore.getPokemonFullInfo(pokemonId) else null
+        if (localInfo != null) {
+            val cachedSprite = localInfo.spriteUrl?.let { PokemonImageCache.getFromMemory(it, 384) }
+            val cachedEvoSprites = localInfo.evolutions.map { stage ->
+                stage.spriteUrl?.let { PokemonImageCache.getFromMemory(it, 128) }
+            }
+            mostrarFicha(mainScrollView, PokemonFichaCompleta(localInfo, cachedSprite, cachedEvoSprites))
+
+            val needsAnyBitmap = (localInfo.spriteUrl != null && cachedSprite == null) ||
+                localInfo.evolutions.indices.any { i ->
+                    localInfo.evolutions[i].spriteUrl != null && cachedEvoSprites[i] == null
+                }
+            if (needsAnyBitmap) {
+                executor.execute {
+                    // Decodificar primero el artwork principal para mostrarlo de inmediato
+                    if (localInfo.spriteUrl != null && cachedSprite == null) {
+                        val mainBmp = runCatching {
+                            PokemonImageCache.loadBitmap(localInfo.spriteUrl, maxSizePx = 384)
+                        }.getOrNull()
+                        if (mainBmp != null) {
+                            enPantalla { findViewById<ImageView>(R.id.ivPokeimage2).setImageBitmap(mainBmp) }
+                        }
+                    }
+                    val ficha = runCatching { PokeApiService.obtenerFichaCompleta(pokemonId) }.getOrNull()
+                        ?: return@execute
+                    enPantalla {
+                        if (cachedSprite == null) {
+                            ficha.sprite?.let { findViewById<ImageView>(R.id.ivPokeimage2).setImageBitmap(it) }
+                        }
+                        mostrarEvoluciones(ficha.info.evolutions, ficha.evoSprites)
+                    }
+                }
+            }
+            return
+        }
+
+        // Respaldo si el JSON aún estaba terminando de precargarse
         executor.execute {
             try {
                 val ficha = PokeApiService.obtenerFichaCompleta(pokemonId)
@@ -118,7 +161,7 @@ class pokeinfo : AppCompatActivity() {
         }
     }
 
-    /** Pinta todas las secciones de la ficha con los datos ya descargados. */
+    /** Pinta las secciones visibles de la ficha; los movimientos se inflan solo al abrir esa pestaña. */
     private fun mostrarFicha(mainScrollView: ScrollView, ficha: PokemonFichaCompleta) {
         val info = ficha.info
         mostrarDatosGenerales(mainScrollView, info, ficha.sprite)
@@ -129,7 +172,13 @@ class pokeinfo : AppCompatActivity() {
         mostrarInteracciones(R.id.layoutWeaknesses, info.weaknesses)
         mostrarInteracciones(R.id.layoutStrengths, info.strengths)
         mostrarInteracciones(R.id.layoutResistances, info.resistances)
-        mostrarMovimientos(info.moves)
+        pendingMoves = info.moves
+        movesRendered = false
+        val layoutMovimientos = findViewById<LinearLayout>(R.id.layoutSeccionMovimientos)
+        if (layoutMovimientos.visibility == View.VISIBLE) {
+            movesRendered = true
+            mostrarMovimientos(info.moves)
+        }
     }
 
     private fun mostrarDatosGenerales(
@@ -317,21 +366,29 @@ class pokeinfo : AppCompatActivity() {
             val tvType = itemView.findViewById<TextView>(R.id.tvMoveType)
 
             tvLevel.text = if (move.level == 0) "Nv. —" else "Nv. ${move.level}"
-            tvName.text = move.displayName
-            tvType.text = "..."
+            val localDetail = moveDetailsCache[move.url]
+                ?: LocalPokedexStore.getMoveDetail(move.url)?.also { moveDetailsCache[move.url] = it }
+            if (localDetail != null) {
+                tvName.text = localDetail.name
+                pintarPastilla(tvType, localDetail.type)
+            } else {
+                tvName.text = move.displayName
+                tvType.text = "..."
+                cargarDetalleMovimiento(move.url) { detail ->
+                    tvName.text = detail.name
+                    pintarPastilla(tvType, detail.type)
+                }
+            }
             container.addView(itemView)
 
-            cargarDetalleMovimiento(move.url) { detail ->
-                tvName.text = detail.name
-                pintarPastilla(tvType, detail.type)
-            }
-
             itemView.setOnClickListener {
-                if (!moveDetailsCache.containsKey(move.url)) {
-                    mostrarMensaje("Cargando movimiento...")
-                }
-                cargarDetalleMovimiento(move.url, avisarError = true) { detail ->
-                    mostrarDialogoMovimiento(detail)
+                val cached = moveDetailsCache[move.url]
+                if (cached != null) {
+                    mostrarDialogoMovimiento(cached)
+                } else {
+                    cargarDetalleMovimiento(move.url, avisarError = true) { detail ->
+                        mostrarDialogoMovimiento(detail)
+                    }
                 }
             }
         }
@@ -376,7 +433,7 @@ class pokeinfo : AppCompatActivity() {
 
     private fun pintarPastilla(tv: TextView, tipo: String) {
         tv.text = tipo
-        ViewCompat.setBackgroundTintList(tv, ColorStateList.valueOf(obtenerColorDeTipo(tipo)))
+        ViewCompat.setBackgroundTintList(tv, PokemonTypeStyle.colorStateList(this, tipo))
     }
 
     private fun mostrarAlerta(titulo: String, mensaje: String) {
@@ -421,6 +478,10 @@ class pokeinfo : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        findViewById<ImageView?>(R.id.ivPokeimage2)?.setImageDrawable(null)
+        listOf(R.id.ivpokeline1, R.id.ivpokeline2, R.id.ivpokeline3).forEach { id ->
+            findViewById<ImageView?>(id)?.setImageDrawable(null)
+        }
         executor.shutdownNow()
     }
 }

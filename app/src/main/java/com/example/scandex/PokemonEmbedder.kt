@@ -2,16 +2,16 @@ package com.example.scandex
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.util.Log
 import android.os.SystemClock
-import org.json.JSONArray
+import android.util.JsonReader
+import android.util.Log
 import org.tensorflow.lite.Interpreter
 import java.io.FileInputStream
+import java.io.InputStreamReader
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.MappedByteBuffer
 import java.nio.channels.FileChannel
-import org.json.JSONObject
 import kotlin.math.exp
 import kotlin.math.sqrt
 
@@ -119,58 +119,96 @@ class PokemonEmbedder(private val context: Context) {
     }
 
     fun cargarSecuenciasDesdeJson(archivoJson: String = "secuencias_pokedex.json"): Int {
-        val jsonTexto = context.assets.open(archivoJson).bufferedReader().use { it.readText() }
-        val root = JSONObject(jsonTexto)
-
+        val inicio = SystemClock.elapsedRealtime()
         baseDeDatosSubEstados.clear()
         mediaGlobalForma = null
         textoPorClase.clear()
         textoNegativas.clear()
 
-        if (root.optInt("version", 1) < 2 || !root.has("texto")) {
+        var version = 1
+        context.assets.open(archivoJson).use { stream ->
+            JsonReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    when (reader.nextName()) {
+                        "version" -> version = reader.nextInt()
+                        "logit_scale" -> escalaLogit = reader.nextDouble().toFloat()
+                        "peso_texto" -> pesoTexto = reader.nextDouble().toFloat()
+                        "tau_imagen" -> tauImagen = reader.nextDouble().toFloat()
+                        "media_global" -> mediaGlobalForma = readFloatArray(reader)
+                        "texto" -> {
+                            reader.beginObject()
+                            while (reader.hasNext()) {
+                                val clase = reader.nextName()
+                                textoPorClase[clase] = readFloatArray(reader)
+                            }
+                            reader.endObject()
+                        }
+                        "texto_negativas" -> {
+                            reader.beginArray()
+                            while (reader.hasNext()) {
+                                textoNegativas.add(readFloatArray(reader))
+                            }
+                            reader.endArray()
+                        }
+                        "pokemones" -> {
+                            reader.beginObject()
+                            while (reader.hasNext()) {
+                                val nombre = reader.nextName()
+                                val subEstados = ArrayList<FloatArray>(4)
+                                reader.beginArray()
+                                while (reader.hasNext()) {
+                                    subEstados.add(readFloatArray(reader))
+                                }
+                                reader.endArray()
+                                baseDeDatosSubEstados[nombre] = subEstados
+                            }
+                            reader.endObject()
+                        }
+                        else -> reader.skipValue()
+                    }
+                }
+                reader.endObject()
+            }
+        }
+
+        if (version < 2 || textoPorClase.isEmpty()) {
             Log.e(TAG, "$archivoJson tiene el formato viejo (MobileNet). Genera uno con generar_secuencias_clip.py")
+            baseDeDatosSubEstados.clear()
+            mediaGlobalForma = null
+            textoPorClase.clear()
+            textoNegativas.clear()
             return 0
         }
 
-        escalaLogit = root.getDouble("logit_scale").toFloat()
-        pesoTexto = root.optDouble("peso_texto", 0.5).toFloat()
-        tauImagen = root.optDouble("tau_imagen", 0.07).toFloat()
-
-        val texto = root.getJSONObject("texto")
-        for (clase in texto.keys()) {
-            textoPorClase[clase] = aFloatArray(texto.getJSONArray(clase))
-        }
-
-        val negativas = root.getJSONArray("texto_negativas")
-        for (i in 0 until negativas.length()) {
-            textoNegativas.add(aFloatArray(negativas.getJSONArray(i)))
-        }
-
-        if (root.has("media_global") && root.has("pokemones")) {
-            val arrMedia = root.getJSONArray("media_global")
-            mediaGlobalForma = FloatArray(arrMedia.length()) { i ->
-                arrMedia.getDouble(i).toFloat()
-            }
-
-            val objPokemones = root.getJSONObject("pokemones")
-            val nombres = objPokemones.keys()
-            while (nombres.hasNext()) {
-                val nombre = nombres.next()
-                val listaEstadosJson = objPokemones.getJSONArray(nombre)
-                val subEstados = mutableListOf<FloatArray>()
-
-                for (j in 0 until listaEstadosJson.length()) {
-                    val arregloEstado = listaEstadosJson.getJSONArray(j)
-                    val secuencia = FloatArray(arregloEstado.length()) { i ->
-                        arregloEstado.getDouble(i).toFloat()
-                    }
-                    subEstados.add(secuencia)
-                }
-                baseDeDatosSubEstados[nombre] = subEstados
-            }
-        }
-
+        Log.d(TAG, "Secuencias cargadas en ${SystemClock.elapsedRealtime() - inicio} ms (${textoPorClase.size} Pokémon)")
         return textoPorClase.size   // solo Pokémon (000_fondo no cuenta)
+    }
+
+    private fun readFloatArray(reader: JsonReader): FloatArray {
+        val out = FloatArray(DIMENSION)
+        var index = 0
+        var extra: ArrayList<Float>? = null
+        reader.beginArray()
+        while (reader.hasNext()) {
+            val v = reader.nextDouble().toFloat()
+            if (extra == null && index < DIMENSION) {
+                out[index++] = v
+            } else {
+                if (extra == null) {
+                    extra = ArrayList<Float>(DIMENSION + 16).apply {
+                        for (i in 0 until index) add(out[i])
+                    }
+                }
+                extra.add(v)
+            }
+        }
+        reader.endArray()
+        return when {
+            extra != null -> FloatArray(extra.size) { extra[it] }
+            index == DIMENSION -> out
+            else -> out.copyOf(index)
+        }
     }
 
     @Synchronized   // el intérprete no se puede usar desde dos hilos a la vez
@@ -255,9 +293,6 @@ class PokemonEmbedder(private val context: Context) {
         val suma = e.sum()
         return DoubleArray(e.size) { i -> e[i] / suma }
     }
-
-    private fun aFloatArray(arr: JSONArray): FloatArray =
-        FloatArray(arr.length()) { i -> arr.getDouble(i).toFloat() }
 
     private fun calcularSimilitudCoseno(secuenciaA: FloatArray, secuenciaB: FloatArray): Float {
         val n = minOf(secuenciaA.size, secuenciaB.size)

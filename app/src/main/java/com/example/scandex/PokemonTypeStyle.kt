@@ -1,13 +1,17 @@
 package com.example.scandex
 
 import android.content.Context
+import android.content.res.ColorStateList
 import androidx.core.content.ContextCompat
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Paleta y catálogo compartido de tipos Pokémon para Biblioteca, Favoritos y Detalle.
  */
 object PokemonTypeStyle {
+
+    private val colorTintCache = ConcurrentHashMap<String, ColorStateList>()
 
     val ALL_TYPES: List<String> = listOf(
         "NORMAL", "FIRE", "WATER", "ELECTRIC", "GRASS", "ICE",
@@ -57,6 +61,12 @@ object PokemonTypeStyle {
 
     fun colorInt(context: Context, typeName: String): Int =
         ContextCompat.getColor(context, colorRes(typeName))
+
+    fun colorStateList(context: Context, typeName: String): ColorStateList {
+        val key = typeName.trim().uppercase(Locale.US)
+        colorTintCache[key]?.let { return it }
+        return ColorStateList.valueOf(colorInt(context, key)).also { colorTintCache[key] = it }
+    }
 
     fun displayLabel(typeName: String): String =
         typeName.trim().lowercase(Locale.US).replaceFirstChar { it.titlecase(Locale.US) }
