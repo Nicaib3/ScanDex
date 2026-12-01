@@ -57,7 +57,11 @@ internal class LocalFavoriteStorage(
 ) {
     private val encryptedFile = EncryptedAppFile(file, throwOnCorruption, onCorruption, keyProvider)
     private val lock = Any()
+    @Volatile
     private var cache: MutableSet<Int>? = null
+
+    val isLoaded: Boolean
+        get() = cache != null
 
     fun preload() {
         synchronized(lock) { loadLocked() }
@@ -171,6 +175,9 @@ object PokemonFavoriteStore {
 
     @Volatile
     private var storage: LocalFavoriteStorage? = null
+
+    val isLoaded: Boolean
+        get() = storage?.isLoaded == true
 
     fun preload(context: Context) = getStorage(context).preload()
 

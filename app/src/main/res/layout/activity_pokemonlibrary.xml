@@ -21,9 +21,20 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent">
 
+        <ImageButton
+            android:id="@+id/btnBack"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/bg_circle_info"
+            android:contentDescription="@string/go_back"
+            android:padding="6dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_back_arrow" />
+
         <ImageView
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
             android:contentDescription="@null"
             android:src="@drawable/circle_blue" />
 
@@ -79,23 +90,16 @@
             android:src="@drawable/search" />
     </LinearLayout>
 
-    <ScrollView
-        android:id="@+id/scrollPokemon"
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/rvPokemon"
         android:layout_width="0dp"
         android:layout_height="0dp"
-        android:fillViewport="true"
+        android:clipToPadding="false"
+        android:padding="12dp"
         app:layout_constraintBottom_toTopOf="@+id/layoutTeamPickerBar"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@+id/topBar">
-
-        <LinearLayout
-            android:id="@+id/pokemonContainer"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:padding="12dp" />
-    </ScrollView>
+        app:layout_constraintTop_toBottomOf="@+id/topBar" />
 
     <LinearLayout
         android:id="@+id/layoutTeamPickerBar"

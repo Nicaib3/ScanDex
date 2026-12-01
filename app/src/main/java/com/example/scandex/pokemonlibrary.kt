@@ -3,11 +3,13 @@ package com.example.scandex
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -19,19 +21,37 @@ import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import java.util.Locale
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 class pokemonlibrary : AppCompatActivity() {
 
-    private lateinit var pokemonContainer: LinearLayout
+    private data class LibraryItem(
+        val id: Int,
+        val numLabel: String,
+        val name: String,
+        val descLabel: String,
+        val tipo1: String?,
+        val tipo2: String?,
+        val spriteUrl: String?
+    )
+
+    private lateinit var rvPokemon: RecyclerView
     private lateinit var progressBar: ProgressBar
     private lateinit var layoutTeamPickerBar: LinearLayout
     private lateinit var tvTeamPickerCount: TextView
-    private val executor: ExecutorService = Executors.newFixedThreadPool(6)
+
+    private val executor: ExecutorService = Executors.newFixedThreadPool(4)
     private var isTeamPickerMode = false
     private val selectedTeamIds = mutableListOf<Int>()
+    private var unlockedIds: Set<Int> = emptySet()
+    private var favoriteIds: MutableSet<Int> = mutableSetOf()
+    private var spriteTargetPx: Int = 96
+    private var skipNextResume = true
+
+    private lateinit var adapter: PokemonLibraryAdapter
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,10 +63,12 @@ class pokemonlibrary : AppCompatActivity() {
             insets
         }
 
-        pokemonContainer = findViewById(R.id.pokemonContainer)
+        rvPokemon = findViewById(R.id.rvPokemon)
         progressBar = findViewById(R.id.progressBar)
         layoutTeamPickerBar = findViewById(R.id.layoutTeamPickerBar)
         tvTeamPickerCount = findViewById(R.id.tvTeamPickerCount)
+        findViewById<View>(R.id.btnBack).setOnClickListener { finish() }
+        spriteTargetPx = dp(SPRITE_TARGET_DP)
 
         isTeamPickerMode = intent.getBooleanExtra(EXTRA_TEAM_PICKER_MODE, false)
         intent.getIntArrayExtra(EXTRA_SELECTED_POKEMON_IDS)?.forEach { id ->
@@ -56,22 +78,43 @@ class pokemonlibrary : AppCompatActivity() {
         }
         configurarModoSeleccionEquipo()
 
+        adapter = PokemonLibraryAdapter()
+        rvPokemon.layoutManager = LinearLayoutManager(this)
+        rvPokemon.setHasFixedSize(true)
+        rvPokemon.setItemViewCacheSize(12)
+        rvPokemon.adapter = adapter
+
         loadGen1Pokemon()
     }
 
     override fun onResume() {
         super.onResume()
-        if (!isTeamPickerMode) {
-            refreshEncounterStates()
+        if (skipNextResume) {
+            skipNextResume = false
+            return
         }
-    }
-
-    private fun refreshEncounterStates() {
-        for (i in 0 until pokemonContainer.childCount) {
-            val tagView = pokemonContainer.getChildAt(i)
-            val pokemonId = tagView.tag as? Int ?: continue
-            applyLockState(tagView, estaBloqueado(pokemonId))
-            syncFavoriteIcon(tagView, pokemonId)
+        if (!isTeamPickerMode) {
+            if (PokemonEncounterStore.isLoaded && PokemonFavoriteStore.isLoaded) {
+                val latestUnlocked = PokemonEncounterStore.getEncounteredIds(this)
+                val latestFavs = PokemonFavoriteStore.getFavoriteIds(this).toMutableSet()
+                if (latestUnlocked != unlockedIds || latestFavs != favoriteIds) {
+                    unlockedIds = latestUnlocked
+                    favoriteIds = latestFavs
+                    adapter.notifyDataSetChanged()
+                }
+            } else {
+                executor.execute {
+                    val latestUnlocked = PokemonEncounterStore.getEncounteredIds(this)
+                    val latestFavs = PokemonFavoriteStore.getFavoriteIds(this).toMutableSet()
+                    enPantalla {
+                        if (latestUnlocked != unlockedIds || latestFavs != favoriteIds) {
+                            unlockedIds = latestUnlocked
+                            favoriteIds = latestFavs
+                            adapter.notifyDataSetChanged()
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -88,76 +131,63 @@ class pokemonlibrary : AppCompatActivity() {
     private fun actualizarContadorEquipo() {
         tvTeamPickerCount.text = "Seleccionados: ${selectedTeamIds.size} / ${PokemonTeamStore.MAX_TEAM_SIZE}"
     }
+
     private fun loadGen1Pokemon() {
-        progressBar.visibility = View.VISIBLE
+        // Si ya está precargado en RAM, pintamos en el primer frame sin saltar a otro hilo
+        if (LocalPokedexStore.isLoaded && PokemonEncounterStore.isLoaded && PokemonFavoriteStore.isLoaded) {
+            progressBar.visibility = View.GONE
+            unlockedIds = PokemonEncounterStore.getEncounteredIds(this)
+            favoriteIds = PokemonFavoriteStore.getFavoriteIds(this).toMutableSet()
+            adapter.submitItems(buildLibraryItems())
+            return
+        }
+
+        progressBar.visibility = if (LocalPokedexStore.isLoaded) View.GONE else View.VISIBLE
         executor.execute {
             try {
                 PokemonEncounterStore.preload(this)
                 PokemonFavoriteStore.preload(this)
-                val pokemonList = PokeApiService.fetchGen1PokemonList()
+                val currentUnlocked = PokemonEncounterStore.getEncounteredIds(this)
+                val currentFavs = PokemonFavoriteStore.getFavoriteIds(this).toMutableSet()
+                val items = buildLibraryItems()
                 enPantalla {
                     progressBar.visibility = View.GONE
-                    populatePokemonPanels(pokemonList)
+                    unlockedIds = currentUnlocked
+                    favoriteIds = currentFavs
+                    adapter.submitItems(items)
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Error al cargar la lista de Pokémon", e)
                 enPantalla {
                     progressBar.visibility = View.GONE
-                    mostrarMensaje("No se pudo conectar con la PokéAPI")
+                    mostrarMensaje("No se pudo cargar la Pokédex local")
                 }
             }
         }
     }
 
-    private fun populatePokemonPanels(pokemonList: List<PokemonSummary>) {
-        val inflater = LayoutInflater.from(this)
-        pokemonContainer.removeAllViews()
-
-        for (pokemon in pokemonList) {
-            val tagView = inflater.inflate(R.layout.pokemon_tag, pokemonContainer, false)
-            bindInitialPanel(tagView, pokemon)
-            pokemonContainer.addView(tagView)
-            loadPokemonDetails(tagView, pokemon.id)
+    private fun buildLibraryItems(): List<LibraryItem> {
+        val pokemonList = PokeApiService.fetchGen1PokemonList()
+        return pokemonList.map { summary ->
+            val detail = LocalPokedexStore.getPokemonDetail(summary.id)
+            val idStr = summary.id.toString().padStart(3, '0')
+            LibraryItem(
+                id = summary.id,
+                numLabel = "#$idStr",
+                name = detail?.name ?: summary.name,
+                descLabel = if (detail != null) {
+                    "Altura: ${detail.heightMeters} m • Peso: ${detail.weightKg} kg"
+                } else {
+                    "Generación I"
+                },
+                tipo1 = detail?.types?.getOrNull(0),
+                tipo2 = detail?.types?.getOrNull(1),
+                spriteUrl = detail?.spriteUrl
+            )
         }
     }
 
-    private fun bindInitialPanel(tagView: View, pokemon: PokemonSummary) {
-        tagView.tag = pokemon.id
-        tagView.findViewById<TextView>(R.id.tvPokenum).text =
-            String.format(Locale.US, "#%03d", pokemon.id)
-        tagView.findViewById<TextView>(R.id.tvPokename).text = pokemon.name
-        tagView.findViewById<TextView>(R.id.tvDescripcionPokemon).text = "Generación I"
-
-        val tvType1 = tagView.findViewById<TextView>(R.id.tvtype1)
-        val tvType2 = tagView.findViewById<TextView>(R.id.tvtype2)
-        val btnFav = tagView.findViewById<ImageButton>(R.id.btnfav)
-        val btnTeamToggle = tagView.findViewById<TextView>(R.id.btnTeamToggle)
-
-        tvType1.text = "..."
-        tvType2.text = ""
-        tvType2.visibility = View.GONE
-        applyLockState(tagView, estaBloqueado(pokemon.id))
-
-        if (isTeamPickerMode) {
-            btnFav.visibility = View.GONE
-            btnTeamToggle.visibility = View.VISIBLE
-            pintarBotonEquipo(btnTeamToggle, pokemon.id in selectedTeamIds)
-            val toggleAction = View.OnClickListener {
-                alternarPokemonEnEquipo(pokemon.id, btnTeamToggle)
-            }
-            btnTeamToggle.setOnClickListener(toggleAction)
-            tagView.setOnClickListener(toggleAction)
-        } else {
-            btnFav.visibility = View.VISIBLE
-            btnTeamToggle.visibility = View.GONE
-            configurarFavorito(tagView, pokemon.id)
-            tagView.setOnClickListener {
-                openPokeInfo(pokemon.id, pokemon.name, null, null)
-            }
-        }
-    }
-
-    private fun alternarPokemonEnEquipo(pokemonId: Int, btnTeamToggle: TextView) {
+    private fun alternarPokemonEnEquipo(pokemonId: Int, position: Int) {
         if (!selectedTeamIds.remove(pokemonId)) {
             if (selectedTeamIds.size >= PokemonTeamStore.MAX_TEAM_SIZE) {
                 Toast.makeText(this, "Máximo ${PokemonTeamStore.MAX_TEAM_SIZE} Pokémon por equipo", Toast.LENGTH_SHORT).show()
@@ -165,149 +195,179 @@ class pokemonlibrary : AppCompatActivity() {
             }
             selectedTeamIds.add(pokemonId)
         }
-        pintarBotonEquipo(btnTeamToggle, pokemonId in selectedTeamIds)
         actualizarContadorEquipo()
+        adapter.notifyItemChanged(position)
     }
 
-    private fun pintarBotonEquipo(btnTeamToggle: TextView, seleccionado: Boolean) {
-        btnTeamToggle.text = if (seleccionado) "-" else "+"
-        btnTeamToggle.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(Color.parseColor(if (seleccionado) "#E53935" else "#43A047"))
-        }
-    }
-
-    private fun loadPokemonDetails(tagView: View, pokemonId: Int) {
-        executor.execute {
-            try {
-                val detail = PokeApiService.fetchPokemonDetail(pokemonId)
-                val bitmap = detail.spriteUrl?.let { PokeApiService.downloadBitmap(it) }
-
-                enPantalla {
-                    tagView.findViewById<TextView>(R.id.tvPokename).text = detail.name
-                    tagView.findViewById<TextView>(R.id.tvDescripcionPokemon).text = String.format(
-                        Locale.US,
-                        "Altura: %.1f m • Peso: %.1f kg",
-                        detail.heightMeters,
-                        detail.weightKg
-                    )
-                    if (bitmap != null) {
-                        tagView.findViewById<ImageView>(R.id.ivPokeimage).setImageBitmap(bitmap)
-                    }
-
-                    mostrarTipos(tagView, detail.types)
-                    applyLockState(tagView, estaBloqueado(detail.id))
-
-                    if (!isTeamPickerMode) {
-                        tagView.setOnClickListener {
-                            openPokeInfo(
-                                detail.id,
-                                detail.name,
-                                detail.types.getOrNull(0),
-                                detail.types.getOrNull(1)
-                            )
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "No se pudo cargar detalle de #$pokemonId", e)
-            }
-        }
-    }
-
-    private fun mostrarTipos(tagView: View, types: List<String>) {
-        val tvType1 = tagView.findViewById<TextView>(R.id.tvtype1)
-        val tvType2 = tagView.findViewById<TextView>(R.id.tvtype2)
-
-        val tipo1 = types.getOrNull(0)
-        if (tipo1 != null) {
-            tvType1.text = tipo1
-            tvType1.visibility = View.VISIBLE
-        } else {
-            tvType1.visibility = View.GONE
-        }
-
-        val tipo2 = types.getOrNull(1)
-        if (tipo2 != null) {
-            tvType2.text = tipo2
-            tvType2.visibility = View.VISIBLE
-        } else {
-            tvType2.text = ""
-            tvType2.visibility = View.GONE
-        }
-    }
-
-    // En modo selector todos los 151 están desbloqueados; en modo normal depende de PokemonEncounterStore
     private fun estaBloqueado(pokemonId: Int): Boolean =
-        if (isTeamPickerMode) false else !PokemonEncounterStore.isEncountered(this, pokemonId)
+        if (isTeamPickerMode) false else pokemonId !in unlockedIds
 
-    private fun applyLockState(tagView: View, isLocked: Boolean) {
-        val tvName = tagView.findViewById<TextView>(R.id.tvPokename)
-        val tvDesc = tagView.findViewById<TextView>(R.id.tvDescripcionPokemon)
-        val ivImage = tagView.findViewById<ImageView>(R.id.ivPokeimage)
-        val tvType1 = tagView.findViewById<TextView>(R.id.tvtype1)
-        val tvType2 = tagView.findViewById<TextView>(R.id.tvtype2)
-
-        if (isLocked) {
-            ivImage.setColorFilter(Color.BLACK, PorterDuff.Mode.SRC_IN)
-            tvName.visibility = View.INVISIBLE
-            tvDesc.visibility = View.INVISIBLE
-            tvType1.visibility = View.INVISIBLE
-            tvType2.visibility = View.INVISIBLE
-        } else {
-            ivImage.clearColorFilter()
-            tvName.visibility = View.VISIBLE
-            tvDesc.visibility = View.VISIBLE
-            tvType1.visibility = View.VISIBLE
-            tvType2.visibility = if (tvType2.text.isNotEmpty()) View.VISIBLE else View.GONE
-        }
-    }
-
-    private fun configurarFavorito(tagView: View, pokemonId: Int) {
-        val btnFav = tagView.findViewById<ImageButton>(R.id.btnfav)
-        syncFavoriteIcon(tagView, pokemonId)
-        btnFav.setOnClickListener {
-            if (estaBloqueado(pokemonId)) {
-                mostrarMensaje("Este Pokémon está bloqueado")
-                return@setOnClickListener
-            }
-            val esFavorito = PokemonFavoriteStore.toggleFavorite(this, pokemonId)
-            updateFavoriteIcon(tagView, esFavorito)
-        }
-    }
-
-    private fun syncFavoriteIcon(tagView: View, pokemonId: Int) {
-        updateFavoriteIcon(
-            tagView,
-            !estaBloqueado(pokemonId) && PokemonFavoriteStore.isFavorite(this, pokemonId)
-        )
-    }
-
-    private fun updateFavoriteIcon(tagView: View, isFavorite: Boolean) {
-        val btnFav = tagView.findViewById<ImageButton>(R.id.btnfav)
-        btnFav.setImageResource(
-            if (isFavorite) android.R.drawable.btn_star_big_on
-            else android.R.drawable.btn_star_big_off
-        )
-    }
-
-    private fun openPokeInfo(
-        id: Int,
-        name: String,
-        tipo1: String?,
-        tipo2: String?
-    ) {
-        if (estaBloqueado(id)) {
+    private fun openPokeInfo(item: LibraryItem) {
+        if (estaBloqueado(item.id)) {
             mostrarMensaje("Este Pokémon está bloqueado")
             return
         }
         val intent = Intent(this, pokeinfo::class.java)
-        intent.putExtra("pokemonId", id)
-        intent.putExtra("nombre", name)
-        if (!tipo1.isNullOrBlank()) intent.putExtra("tipo1", tipo1)
-        if (!tipo2.isNullOrBlank()) intent.putExtra("tipo2", tipo2)
+        intent.putExtra("pokemonId", item.id)
+        intent.putExtra("nombre", item.name)
+        if (!item.tipo1.isNullOrBlank()) intent.putExtra("tipo1", item.tipo1)
+        if (!item.tipo2.isNullOrBlank()) intent.putExtra("tipo2", item.tipo2)
         startActivity(intent)
     }
+
+    private inner class PokemonViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        val tvNum: TextView = itemView.findViewById(R.id.tvPokenum)
+        val tvName: TextView = itemView.findViewById(R.id.tvPokename)
+        val tvDesc: TextView = itemView.findViewById(R.id.tvDescripcionPokemon)
+        val tvType1: TextView = itemView.findViewById(R.id.tvtype1)
+        val tvType2: TextView = itemView.findViewById(R.id.tvtype2)
+        val btnFav: ImageButton = itemView.findViewById(R.id.btnfav)
+        val btnTeamToggle: TextView = itemView.findViewById(R.id.btnTeamToggle)
+        val ivImage: ImageView = itemView.findViewById(R.id.ivPokeimage)
+        val toggleBg: GradientDrawable = GradientDrawable().apply { shape = GradientDrawable.OVAL }
+        @Volatile
+        var boundSpriteUrl: String? = null
+    }
+
+    private inner class PokemonLibraryAdapter : RecyclerView.Adapter<PokemonViewHolder>() {
+
+        private var items: List<LibraryItem> = emptyList()
+
+        init {
+            setHasStableIds(true)
+        }
+
+        fun submitItems(newItems: List<LibraryItem>) {
+            items = newItems
+            notifyDataSetChanged()
+        }
+
+        override fun getItemId(position: Int): Long = items[position].id.toLong()
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PokemonViewHolder {
+            val view = LayoutInflater.from(parent.context)
+                .inflate(R.layout.pokemon_tag, parent, false)
+            val holder = PokemonViewHolder(view)
+
+            if (isTeamPickerMode) {
+                holder.btnFav.visibility = View.GONE
+                holder.btnTeamToggle.visibility = View.VISIBLE
+                holder.btnTeamToggle.background = holder.toggleBg
+                val toggleClick = View.OnClickListener {
+                    val pos = holder.bindingAdapterPosition
+                    if (pos != RecyclerView.NO_POSITION) {
+                        alternarPokemonEnEquipo(items[pos].id, pos)
+                    }
+                }
+                holder.btnTeamToggle.setOnClickListener(toggleClick)
+                holder.itemView.setOnClickListener(toggleClick)
+            } else {
+                holder.btnFav.visibility = View.VISIBLE
+                holder.btnTeamToggle.visibility = View.GONE
+                holder.btnFav.setOnClickListener {
+                    val pos = holder.bindingAdapterPosition
+                    if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
+                    val item = items[pos]
+                    if (estaBloqueado(item.id)) {
+                        mostrarMensaje("Este Pokémon está bloqueado")
+                        return@setOnClickListener
+                    }
+                    val nuevoEstado = PokemonFavoriteStore.toggleFavorite(this@pokemonlibrary, item.id)
+                    if (nuevoEstado) favoriteIds.add(item.id) else favoriteIds.remove(item.id)
+                    holder.btnFav.setImageResource(
+                        if (nuevoEstado) android.R.drawable.btn_star_big_on
+                        else android.R.drawable.btn_star_big_off
+                    )
+                }
+                holder.itemView.setOnClickListener {
+                    val pos = holder.bindingAdapterPosition
+                    if (pos != RecyclerView.NO_POSITION) {
+                        openPokeInfo(items[pos])
+                    }
+                }
+            }
+
+            return holder
+        }
+
+        override fun getItemCount(): Int = items.size
+
+        override fun onBindViewHolder(holder: PokemonViewHolder, position: Int) {
+            val item = items[position]
+            val locked = estaBloqueado(item.id)
+
+            holder.tvNum.text = item.numLabel
+            holder.tvName.text = item.name
+            holder.tvDesc.text = item.descLabel
+            holder.tvType1.text = item.tipo1.orEmpty()
+            holder.tvType2.text = item.tipo2.orEmpty()
+
+            if (locked) {
+                holder.ivImage.colorFilter = LOCKED_COLOR_FILTER
+                holder.tvName.visibility = View.INVISIBLE
+                holder.tvDesc.visibility = View.INVISIBLE
+                holder.tvType1.visibility = View.INVISIBLE
+                holder.tvType2.visibility = View.INVISIBLE
+            } else {
+                holder.ivImage.clearColorFilter()
+                holder.tvName.visibility = View.VISIBLE
+                holder.tvDesc.visibility = View.VISIBLE
+                holder.tvType1.visibility = if (item.tipo1 != null) View.VISIBLE else View.GONE
+                holder.tvType2.visibility = if (item.tipo2 != null) View.VISIBLE else View.GONE
+            }
+
+            if (isTeamPickerMode) {
+                val seleccionado = item.id in selectedTeamIds
+                holder.btnTeamToggle.text = if (seleccionado) "-" else "+"
+                holder.toggleBg.setColor(if (seleccionado) COLOR_REMOVE else COLOR_ADD)
+            } else {
+                val isFav = !locked && item.id in favoriteIds
+                holder.btnFav.setImageResource(
+                    if (isFav) android.R.drawable.btn_star_big_on
+                    else android.R.drawable.btn_star_big_off
+                )
+            }
+
+            bindSprite(holder, item.spriteUrl)
+        }
+
+        override fun onViewRecycled(holder: PokemonViewHolder) {
+            super.onViewRecycled(holder)
+            holder.boundSpriteUrl = null
+            holder.ivImage.setImageDrawable(null)
+        }
+
+        private fun bindSprite(holder: PokemonViewHolder, spriteUrl: String?) {
+            holder.boundSpriteUrl = spriteUrl
+            if (spriteUrl.isNullOrBlank()) {
+                holder.ivImage.setImageDrawable(null)
+                return
+            }
+
+            val cached = PokemonImageCache.getFromMemory(spriteUrl, spriteTargetPx)
+            if (cached != null) {
+                holder.ivImage.setImageBitmap(cached)
+                return
+            }
+
+            holder.ivImage.setImageDrawable(null)
+            executor.execute {
+                // Si el usuario siguió haciendo fling y la vista ya se recicló, cancelar sin decodificar
+                if (holder.boundSpriteUrl != spriteUrl) return@execute
+                val bmp = runCatching {
+                    PokemonImageCache.loadBitmap(spriteUrl, maxSizePx = spriteTargetPx)
+                }.getOrNull() ?: return@execute
+
+                enPantalla {
+                    if (holder.boundSpriteUrl == spriteUrl) {
+                        holder.ivImage.setImageBitmap(bmp)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun dp(valor: Int): Int = (valor * resources.displayMetrics.density).toInt()
 
     private fun enPantalla(accion: () -> Unit) {
         runOnUiThread {
@@ -323,11 +383,16 @@ class pokemonlibrary : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        rvPokemon.adapter = null
         executor.shutdownNow()
     }
 
     companion object {
         private const val TAG = "PokemonLibrary"
+        private const val SPRITE_TARGET_DP = 72
+        private val COLOR_REMOVE = Color.parseColor("#E53935")
+        private val COLOR_ADD = Color.parseColor("#43A047")
+        private val LOCKED_COLOR_FILTER = PorterDuffColorFilter(Color.BLACK, PorterDuff.Mode.SRC_IN)
         const val EXTRA_TEAM_PICKER_MODE = "teamPickerMode"
         const val EXTRA_SELECTED_POKEMON_IDS = "selectedPokemonIds"
     }

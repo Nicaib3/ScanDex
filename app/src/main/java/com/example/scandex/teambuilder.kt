@@ -1,7 +1,6 @@
 package com.example.scandex
 
 import android.content.Intent
-import android.graphics.Bitmap
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -13,7 +12,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 class teambuilder : AppCompatActivity() {
@@ -21,8 +19,10 @@ class teambuilder : AppCompatActivity() {
     private lateinit var contenedor: LinearLayout
     private lateinit var tvVacio: TextView
     private val executor = Executors.newFixedThreadPool(4)
-    private val spriteCache = ConcurrentHashMap<String, Bitmap>()
     private var query = ""
+    private var slotSpriteMaxPx: Int = 96
+    private var renderGen = 0
+    private var skipNextResume = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,6 +36,8 @@ class teambuilder : AppCompatActivity() {
 
         contenedor = findViewById(R.id.contenedorEquiposGuardados)
         tvVacio = findViewById(R.id.tvSinEquipos)
+        slotSpriteMaxPx = (48 * resources.displayMetrics.density).toInt().coerceAtMost(128)
+        findViewById<View>(R.id.btnBack).setOnClickListener { finish() }
 
         findViewById<LinearLayout>(R.id.btnCrearEquipo).setOnClickListener {
             startActivity(Intent(this, pickteam::class.java))
@@ -50,6 +52,10 @@ class teambuilder : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (skipNextResume) {
+            skipNextResume = false
+            return
+        }
         renderTeams()
     }
 
@@ -60,15 +66,31 @@ class teambuilder : AppCompatActivity() {
     }
 
     private fun renderTeams() {
-        val teams = PokemonTeamStore.searchTeams(this, query)
+        val currentQuery = query
+        val gen = ++renderGen
+        if (PokemonTeamStore.isLoaded) {
+            val teams = PokemonTeamStore.searchTeams(this, currentQuery)
+            bindTeams(teams, currentQuery)
+            return
+        }
+        executor.execute {
+            val teams = PokemonTeamStore.searchTeams(this, currentQuery)
+            runOnUiThread {
+                if (isFinishing || isDestroyed || gen != renderGen) return@runOnUiThread
+                bindTeams(teams, currentQuery)
+            }
+        }
+    }
+
+    private fun bindTeams(teams: List<PokemonTeam>, currentQuery: String) {
         contenedor.removeAllViews()
 
         if (teams.isEmpty()) {
             tvVacio.visibility = View.VISIBLE
-            tvVacio.text = if (query.isBlank()) {
+            tvVacio.text = if (currentQuery.isBlank()) {
                 "Aún no tienes equipos guardados.\nToca «Crear nuevo equipo» para comenzar."
             } else {
-                "No se encontraron equipos para «${query.trim()}»."
+                "No se encontraron equipos para «${currentQuery.trim()}»."
             }
             return
         }
@@ -107,12 +129,17 @@ class teambuilder : AppCompatActivity() {
     private fun bindSprite(iv: ImageView, url: String?) {
         if (url == null) return
         iv.tag = url
-        spriteCache[url]?.let { iv.setImageBitmap(it); return }
+        PokemonImageCache.getFromMemory(url, slotSpriteMaxPx)?.let {
+            iv.setImageBitmap(it)
+            return
+        }
 
         iv.setImageResource(R.mipmap.ic_launcher)
         executor.execute {
-            val bmp = runCatching { PokeApiService.downloadBitmap(url) }.getOrNull() ?: return@execute
-            spriteCache[url] = bmp
+            if (iv.tag != url) return@execute
+            val bmp = runCatching {
+                PokemonImageCache.loadBitmap(url, maxSizePx = slotSpriteMaxPx)
+            }.getOrNull() ?: return@execute
             runOnUiThread {
                 if (!isFinishing && !isDestroyed && iv.tag == url) iv.setImageBitmap(bmp)
             }

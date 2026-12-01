@@ -5,7 +5,65 @@
     android:id="@+id/main"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="#0D0D10"
     tools:context=".MainActivity">
+
+    <!-- Guías porcentuales basadas en el lienzo de 1080x1920 para mantener alineación en cualquier DPI/pantalla -->
+    <androidx.constraintlayout.widget.Guideline
+        android:id="@+id/glCameraTop"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        app:layout_constraintGuide_percent="0.118" />
+
+    <androidx.constraintlayout.widget.Guideline
+        android:id="@+id/glCameraBottom"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        app:layout_constraintGuide_percent="0.752" />
+
+    <androidx.constraintlayout.widget.Guideline
+        android:id="@+id/glBtnTop"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        app:layout_constraintGuide_percent="0.786" />
+
+    <androidx.constraintlayout.widget.Guideline
+        android:id="@+id/glBtnMid"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        app:layout_constraintGuide_percent="0.880" />
+
+    <androidx.constraintlayout.widget.Guideline
+        android:id="@+id/glBtnBottom"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        app:layout_constraintGuide_percent="0.973" />
+
+    <androidx.constraintlayout.widget.Guideline
+        android:id="@+id/glBtnLeft"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        app:layout_constraintGuide_percent="0.025" />
+
+    <androidx.constraintlayout.widget.Guideline
+        android:id="@+id/glBtnCenter"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        app:layout_constraintGuide_percent="0.494" />
+
+    <androidx.constraintlayout.widget.Guideline
+        android:id="@+id/glBtnRight"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        app:layout_constraintGuide_percent="0.945" />
 
     <!-- Capas del diseño: PNG de pantalla completa (1080x1920) apiladas -->
     <ImageView
@@ -20,32 +78,31 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
-    <!-- Pantalla de la cámara: marco gris con la vista previa de CameraX -->
-
+    <!-- Pantalla de la cámara: centrada entre la tapa superior y el panel inferior sin recortes -->
     <FrameLayout
         android:id="@+id/cameraFrame"
-        android:layout_width="445dp"
-        android:layout_height="659dp"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
         android:layout_marginStart="24dp"
+        android:layout_marginTop="8dp"
         android:layout_marginEnd="24dp"
+        android:layout_marginBottom="8dp"
         android:background="#E0E0E0"
-        android:padding="12dp"
-        app:layout_constraintBottom_toBottomOf="parent"
+        android:padding="10dp"
+        app:layout_constrainedHeight="true"
+        app:layout_constrainedWidth="true"
+        app:layout_constraintBottom_toTopOf="@id/glCameraBottom"
         app:layout_constraintDimensionRatio="3:4"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintVertical_bias="0.18"
-        app:layout_constraintWidth_percent="0.82">
+        app:layout_constraintTop_toBottomOf="@id/glCameraTop">
 
         <androidx.camera.view.PreviewView
             android:id="@+id/cameraPreview"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:background="#000000"
-            app:scaleType="fillCenter" >
-
-        </androidx.camera.view.PreviewView>
+            app:scaleType="fillCenter" />
     </FrameLayout>
 
     <ImageView
@@ -71,6 +128,7 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
+
     <ImageView
         android:id="@+id/imageView5"
         android:layout_width="0dp"
@@ -82,6 +140,7 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
+
     <ImageView
         android:id="@+id/imageView6"
         android:layout_width="0dp"
@@ -118,82 +177,81 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
-    <!-- Áreas clickeables transparentes sobre los rectángulos de colores de fondo -->
-    <View
-        android:id="@+id/button"
-        android:layout_width="0dp"
-        android:layout_height="64dp"
-        android:layout_marginStart="24dp"
-        android:layout_marginBottom="20dp"
-        android:background="@android:color/transparent"
-        android:clickable="true"
-        android:contentDescription="Creador de equipos"
-        android:focusable="true"
-        android:foreground="?attr/selectableItemBackground"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toStartOf="@+id/btnCapture"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="@+id/btnCapture"
-        app:layout_constraintVertical_bias="0.55" />
-
-    <View
-        android:id="@+id/btnLibrary"
-        android:layout_width="0dp"
-        android:layout_height="64dp"
-        android:layout_marginEnd="24dp"
-        android:background="@android:color/transparent"
-        android:clickable="true"
-        android:contentDescription="@string/open_library"
-        android:focusable="true"
-        android:foreground="?attr/selectableItemBackground"
-        app:layout_constraintBottom_toBottomOf="@+id/button"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toEndOf="@+id/btnCapture"
-        app:layout_constraintTop_toTopOf="@+id/button" />
-
-    <View
-        android:id="@+id/button4"
-        android:layout_width="0dp"
-        android:layout_height="64dp"
-        android:layout_marginEnd="24dp"
-        android:layout_marginBottom="4dp"
-        android:background="@android:color/transparent"
-        android:clickable="true"
-        android:contentDescription="Others"
-        android:focusable="true"
-        android:foreground="?attr/selectableItemBackground"
-        app:layout_constraintBottom_toTopOf="@+id/btnLibrary"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toEndOf="@+id/btnCapture" />
-
+    <!-- Áreas clickeables transparentes alineadas exactamente a cada botón del diseño -->
     <View
         android:id="@+id/btnFavorites"
         android:layout_width="0dp"
-        android:layout_height="64dp"
-        android:layout_marginStart="24dp"
-        android:layout_marginBottom="4dp"
+        android:layout_height="0dp"
         android:background="@android:color/transparent"
         android:clickable="true"
         android:contentDescription="Favoritos"
         android:focusable="true"
         android:foreground="?attr/selectableItemBackground"
-        app:layout_constraintBottom_toTopOf="@+id/button"
-        app:layout_constraintEnd_toStartOf="@+id/btnCapture"
-        app:layout_constraintStart_toStartOf="parent" />
+        app:layout_constraintBottom_toTopOf="@id/glBtnMid"
+        app:layout_constraintEnd_toStartOf="@id/glBtnCenter"
+        app:layout_constraintStart_toStartOf="@id/glBtnLeft"
+        app:layout_constraintTop_toBottomOf="@id/glBtnTop" />
 
-    <!-- Botón azul circular para tomar la foto -->
+    <View
+        android:id="@+id/button4"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="@android:color/transparent"
+        android:clickable="true"
+        android:contentDescription="Others"
+        android:focusable="true"
+        android:foreground="?attr/selectableItemBackground"
+        app:layout_constraintBottom_toTopOf="@id/glBtnMid"
+        app:layout_constraintEnd_toStartOf="@id/glBtnRight"
+        app:layout_constraintStart_toStartOf="@id/glBtnCenter"
+        app:layout_constraintTop_toBottomOf="@id/glBtnTop" />
+
+    <View
+        android:id="@+id/button"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="@android:color/transparent"
+        android:clickable="true"
+        android:contentDescription="Creador de equipos"
+        android:focusable="true"
+        android:foreground="?attr/selectableItemBackground"
+        app:layout_constraintBottom_toTopOf="@id/glBtnBottom"
+        app:layout_constraintEnd_toStartOf="@id/glBtnCenter"
+        app:layout_constraintStart_toStartOf="@id/glBtnLeft"
+        app:layout_constraintTop_toBottomOf="@id/glBtnMid" />
+
+    <View
+        android:id="@+id/btnLibrary"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="@android:color/transparent"
+        android:clickable="true"
+        android:contentDescription="@string/open_library"
+        android:focusable="true"
+        android:foreground="?attr/selectableItemBackground"
+        app:layout_constraintBottom_toTopOf="@id/glBtnBottom"
+        app:layout_constraintEnd_toStartOf="@id/glBtnRight"
+        app:layout_constraintStart_toStartOf="@id/glBtnCenter"
+        app:layout_constraintTop_toBottomOf="@id/glBtnMid" />
+
+    <!-- Botón azul circular centrado exactamente en la intersección de los 4 botones -->
     <Button
         android:id="@+id/btnCapture"
-        android:layout_width="72dp"
-        android:layout_height="72dp"
-        android:layout_marginBottom="48dp"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
         android:backgroundTint="#1976D2"
         android:contentDescription="@string/take_picture"
+        android:insetLeft="0dp"
         android:insetTop="0dp"
+        android:insetRight="0dp"
         android:insetBottom="0dp"
-        app:cornerRadius="36dp"
-        app:layout_constraintBottom_toBottomOf="parent"
+        app:cornerRadius="999dp"
+        app:layout_constraintBottom_toTopOf="@id/glBtnBottom"
+        app:layout_constraintDimensionRatio="W,1:1"
         app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent" />
+        app:layout_constraintHeight_percent="0.088"
+        app:layout_constraintHorizontal_bias="0.494"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/glBtnTop" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>

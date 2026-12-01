@@ -2,7 +2,6 @@ package com.example.scandex
 
 import android.content.Intent
 import android.content.res.ColorStateList
-import android.graphics.Bitmap
 import android.os.Bundle
 import android.view.View
 import android.widget.EditText
@@ -16,7 +15,6 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -30,10 +28,10 @@ class pickteam : AppCompatActivity() {
     private lateinit var slots: List<SlotViews>
 
     private val executor = Executors.newFixedThreadPool(4)
-    private val spriteCache = ConcurrentHashMap<Int, Bitmap>()
     private val requestSeq = AtomicInteger(0)
     private var editingTeamId: String? = null
     private val selectedMembers = mutableListOf<PokemonTeamMember>()
+    private var slotSpriteMaxPx: Int = 128
 
     private val pickerLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
@@ -56,6 +54,8 @@ class pickteam : AppCompatActivity() {
         etNombre = findViewById(R.id.etNombreEquipo)
         tvHeader = findViewById(R.id.tvTeamMembersHeader)
         btnEliminar = findViewById(R.id.btnEliminarEquipo)
+        slotSpriteMaxPx = (72 * resources.displayMetrics.density).toInt().coerceAtMost(192)
+        findViewById<View>(R.id.btnBack).setOnClickListener { finish() }
 
         val slotIds = listOf(
             intArrayOf(R.id.slotPoke1, R.id.tvPlus1, R.id.ivSlotPoke1, R.id.tvSlotName1),
@@ -78,11 +78,35 @@ class pickteam : AppCompatActivity() {
     }
 
     private fun cargarInicial() {
-        val existing = intent.getStringExtra(EXTRA_TEAM_ID)?.let { PokemonTeamStore.getTeamById(this, it) }
+        val teamId = intent.getStringExtra(EXTRA_TEAM_ID)
+        if (teamId == null) {
+            btnEliminar.visibility = View.GONE
+            renderSlots()
+            renderStats(TeamStatsSummary())
+            renderTypeBalance(TeamTypeBalance())
+            return
+        }
+
+        if (PokemonTeamStore.isLoaded) {
+            aplicarEquipoCargado(PokemonTeamStore.getTeamById(this, teamId))
+            return
+        }
+
+        executor.execute {
+            val existing = PokemonTeamStore.getTeamById(this, teamId)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                aplicarEquipoCargado(existing)
+            }
+        }
+    }
+
+    private fun aplicarEquipoCargado(existing: PokemonTeam?) {
         if (existing != null) {
             editingTeamId = existing.id
             etNombre.setText(existing.name)
             btnEliminar.visibility = View.VISIBLE
+            selectedMembers.clear()
             selectedMembers.addAll(existing.members.take(PokemonTeamStore.MAX_TEAM_SIZE))
             renderSlots()
             renderStats(TeamPokeApiHelper.calculateTeamStats(selectedMembers))
@@ -125,13 +149,48 @@ class pickteam : AppCompatActivity() {
         val fallback = selectedMembers.associateBy { it.pokemonId }
         val ids = selectedMembers.map { it.pokemonId }
 
+        if (LocalPokedexStore.isLoaded) {
+            val resolved = ids.map { id ->
+                runCatching { TeamPokeApiHelper.fetchTeamMember(id) }
+                    .getOrElse { fallback[id] ?: PokemonTeamMember(id, "#${id.toString().padStart(3, '0')}") }
+            }
+            val stats = TeamPokeApiHelper.calculateTeamStats(resolved)
+            val balance = runCatching { TeamPokeApiHelper.fetchTeamTypeBalance(resolved) }.getOrDefault(TeamTypeBalance())
+            selectedMembers.clear()
+            selectedMembers.addAll(resolved)
+            renderSlots()
+            renderStats(stats)
+            renderTypeBalance(balance)
+
+            val missingSprites = resolved.filter { m ->
+                m.spriteUrl != null && PokemonImageCache.getFromMemory(m.spriteUrl, slotSpriteMaxPx) == null
+            }
+            if (missingSprites.isNotEmpty()) {
+                executor.execute {
+                    missingSprites.forEach { m ->
+                        if (requestSeq.get() != gen) return@execute
+                        m.spriteUrl?.let { url ->
+                            runCatching { PokemonImageCache.loadBitmap(url, maxSizePx = slotSpriteMaxPx) }
+                        }
+                    }
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed && requestSeq.get() == gen) {
+                            renderSlots()
+                        }
+                    }
+                }
+            }
+            return
+        }
+
         executor.execute {
             val resolved = ids.map { id ->
                 val member = runCatching { TeamPokeApiHelper.fetchTeamMember(id) }
-                    .getOrElse { fallback[id] ?: PokemonTeamMember(id, String.format(Locale.US, "#%03d", id)) }
-                val url = member.spriteUrl
-                if (url != null && !spriteCache.containsKey(id)) {
-                    runCatching { PokeApiService.downloadBitmap(url) }.getOrNull()?.let { spriteCache[id] = it }
+                    .getOrElse { fallback[id] ?: PokemonTeamMember(id, "#${id.toString().padStart(3, '0')}") }
+                if (requestSeq.get() == gen) {
+                    member.spriteUrl?.let { url ->
+                        runCatching { PokemonImageCache.loadBitmap(url, maxSizePx = slotSpriteMaxPx) }
+                    }
                 }
                 member
             }
@@ -161,8 +220,12 @@ class pickteam : AppCompatActivity() {
             } else {
                 slot.plus.visibility = View.GONE
                 slot.img.visibility = View.VISIBLE
-                spriteCache[member.pokemonId]?.let { slot.img.setImageBitmap(it) }
-                    ?: slot.img.setImageResource(R.mipmap.ic_launcher)
+                val bmp = member.spriteUrl?.let { PokemonImageCache.getFromMemory(it, slotSpriteMaxPx) }
+                if (bmp != null) {
+                    slot.img.setImageBitmap(bmp)
+                } else {
+                    slot.img.setImageResource(R.mipmap.ic_launcher)
+                }
                 slot.name.text = member.name
             }
         }
@@ -224,6 +287,9 @@ class pickteam : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (::slots.isInitialized) {
+            slots.forEach { it.img.setImageDrawable(null) }
+        }
         executor.shutdownNow()
     }
 

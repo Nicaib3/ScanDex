@@ -2,20 +2,19 @@ package com.example.scandex
 
 import android.content.Intent
 import android.content.res.ColorStateList
-import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
-import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -24,19 +23,19 @@ import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Pantalla de Pokémon favoritos: aplica la misma presentación y bloqueo que la Biblioteca,
- * pero iterando sobre los IDs guardados en almacenamiento local cifrado en lugar de los 151 completos.
+ * Pantalla de Pokémon favoritos respaldada por `RecyclerView` + `LocalPokedexStore` + `PokemonImageCache`.
  */
 class Favorites : AppCompatActivity() {
 
-    private lateinit var favoritesContainer: LinearLayout
+    private lateinit var rvFavorites: RecyclerView
     private lateinit var progressBar: ProgressBar
     private lateinit var tvEmpty: TextView
     private lateinit var btnFilterTypes: TextView
@@ -44,8 +43,6 @@ class Favorites : AppCompatActivity() {
 
     private val executor: ExecutorService = Executors.newFixedThreadPool(4)
     private val detailsById = ConcurrentHashMap<Int, PokemonDetail>()
-    private val spritesById = ConcurrentHashMap<Int, Bitmap>()
-    private val viewsById = mutableMapOf<Int, View>()
 
     private var favoriteIds: List<Int> = emptyList()
     private var unlockedIds: Set<Int> = emptySet()
@@ -53,6 +50,9 @@ class Favorites : AppCompatActivity() {
     private var currentQuery: String = ""
     private var skipNextResume = true
     private var loadGeneration = 0
+    private var spriteTargetPx: Int = 96
+
+    private lateinit var adapter: FavoritesAdapter
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -64,11 +64,19 @@ class Favorites : AppCompatActivity() {
             insets
         }
 
-        favoritesContainer = findViewById(R.id.favoritesContainer)
+        rvFavorites = findViewById(R.id.rvFavorites)
         progressBar = findViewById(R.id.progressBarFavorites)
         tvEmpty = findViewById(R.id.tvEmptyFavorites)
         btnFilterTypes = findViewById(R.id.favTypes)
         etSearch = findViewById(R.id.etFavSearch)
+        findViewById<View>(R.id.btnBack).setOnClickListener { finish() }
+        spriteTargetPx = dp(SPRITE_TARGET_DP)
+
+        adapter = FavoritesAdapter()
+        rvFavorites.layoutManager = LinearLayoutManager(this)
+        rvFavorites.setHasFixedSize(true)
+        rvFavorites.setItemViewCacheSize(10)
+        rvFavorites.adapter = adapter
 
         configurarFiltroTipos()
         configurarBusqueda()
@@ -81,21 +89,33 @@ class Favorites : AppCompatActivity() {
             skipNextResume = false
             return
         }
+        if (LocalPokedexStore.isLoaded && PokemonEncounterStore.isLoaded && PokemonFavoriteStore.isLoaded) {
+            val currentFavs = PokemonFavoriteStore.getFavoriteIds(this).toList()
+            val currentUnlocked = PokemonEncounterStore.getEncounteredIds(this)
+            preloadLocalDetails(currentFavs)
+            unlockedIds = currentUnlocked
+            favoriteIds = currentFavs
+            renderFilteredCards()
+            return
+        }
         executor.execute {
             PokemonEncounterStore.preload(this)
             PokemonFavoriteStore.preload(this)
             val currentFavs = PokemonFavoriteStore.getFavoriteIds(this).toList()
             val currentUnlocked = PokemonEncounterStore.getEncounteredIds(this)
+            preloadLocalDetails(currentFavs)
             runOnUiThreadIfAlive {
-                val idsChanged = currentFavs != favoriteIds
                 unlockedIds = currentUnlocked
-                if (idsChanged) {
-                    favoriteIds = currentFavs
-                    renderFilteredCards()
-                    fetchMissingDetails(currentFavs, loadGeneration)
-                } else {
-                    renderFilteredCards()
-                }
+                favoriteIds = currentFavs
+                renderFilteredCards()
+            }
+        }
+    }
+
+    private fun preloadLocalDetails(ids: List<Int>) {
+        for (id in ids) {
+            if (!detailsById.containsKey(id)) {
+                LocalPokedexStore.getPokemonDetail(id)?.let { detailsById[id] = it }
             }
         }
     }
@@ -149,7 +169,18 @@ class Favorites : AppCompatActivity() {
 
     private fun loadFavoritesFromLocalStorage() {
         val generation = ++loadGeneration
-        progressBar.visibility = View.VISIBLE
+        if (LocalPokedexStore.isLoaded && PokemonEncounterStore.isLoaded && PokemonFavoriteStore.isLoaded) {
+            progressBar.visibility = View.GONE
+            val savedFavorites = PokemonFavoriteStore.getFavoriteIds(this).toList()
+            val savedUnlocked = PokemonEncounterStore.getEncounteredIds(this)
+            preloadLocalDetails(savedFavorites)
+            favoriteIds = savedFavorites
+            unlockedIds = savedUnlocked
+            renderFilteredCards()
+            return
+        }
+
+        progressBar.visibility = if (LocalPokedexStore.isLoaded) View.GONE else View.VISIBLE
         tvEmpty.visibility = View.GONE
 
         executor.execute {
@@ -157,6 +188,7 @@ class Favorites : AppCompatActivity() {
             PokemonFavoriteStore.preload(this)
             val savedFavorites = PokemonFavoriteStore.getFavoriteIds(this).toList()
             val savedUnlocked = PokemonEncounterStore.getEncounteredIds(this)
+            preloadLocalDetails(savedFavorites)
 
             runOnUiThreadIfAlive {
                 if (generation != loadGeneration) return@runOnUiThreadIfAlive
@@ -164,62 +196,13 @@ class Favorites : AppCompatActivity() {
                 favoriteIds = savedFavorites
                 unlockedIds = savedUnlocked
                 renderFilteredCards()
-                fetchMissingDetails(savedFavorites, generation)
-            }
-        }
-    }
-
-    private fun fetchMissingDetails(ids: List<Int>, generation: Int) {
-        val pendingIds = ids.filter { !detailsById.containsKey(it) }
-        if (pendingIds.isEmpty()) return
-
-        val remaining = AtomicInteger(pendingIds.size)
-        val failures = AtomicInteger(0)
-
-        for (pokemonId in pendingIds) {
-            executor.execute {
-                try {
-                    val detail = PokeApiService.fetchPokemonDetail(pokemonId)
-                    detailsById[pokemonId] = detail
-                    val sprite = detail.spriteUrl?.let { url ->
-                        runCatching { PokeApiService.downloadBitmap(url) }.getOrNull()
-                    }
-                    if (sprite != null) {
-                        spritesById[pokemonId] = sprite
-                    }
-                    runOnUiThreadIfAlive {
-                        if (generation != loadGeneration || pokemonId !in favoriteIds) return@runOnUiThreadIfAlive
-                        if (selectedType != null || currentQuery.isNotBlank()) {
-                            renderFilteredCards()
-                        } else {
-                            viewsById[pokemonId]?.let { bindCard(it, pokemonId) }
-                        }
-                    }
-                } catch (e: Exception) {
-                    failures.incrementAndGet()
-                    Log.w(TAG, "Error al cargar favorito #$pokemonId", e)
-                } finally {
-                    if (remaining.decrementAndGet() == 0 && failures.get() == pendingIds.size) {
-                        runOnUiThreadIfAlive {
-                            if (generation == loadGeneration && favoriteIds.isNotEmpty()) {
-                                Toast.makeText(
-                                    this,
-                                    "No se pudo conectar con la PokéAPI para actualizar los detalles",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        }
-                    }
-                }
             }
         }
     }
 
     private fun renderFilteredCards() {
-        favoritesContainer.removeAllViews()
-        viewsById.clear()
-
         if (favoriteIds.isEmpty()) {
+            adapter.submitIds(emptyList())
             tvEmpty.text = "Aún no tienes Pokémon favoritos.\nMárcalos desde la Biblioteca para verlos aquí."
             tvEmpty.visibility = View.VISIBLE
             return
@@ -234,75 +217,138 @@ class Favorites : AppCompatActivity() {
         )
 
         if (visibleIds.isEmpty()) {
+            adapter.submitIds(emptyList())
             tvEmpty.text = "No hay Pokémon favoritos que coincidan con el filtro."
             tvEmpty.visibility = View.VISIBLE
             return
         }
 
         tvEmpty.visibility = View.GONE
-        val inflater = LayoutInflater.from(this)
-        for (pokemonId in visibleIds) {
-            val card = inflater.inflate(R.layout.pokemon_tag, favoritesContainer, false)
-            viewsById[pokemonId] = card
-            bindCard(card, pokemonId)
-            favoritesContainer.addView(card)
-        }
+        adapter.submitIds(visibleIds)
     }
 
-    private fun bindCard(tagView: View, pokemonId: Int) {
-        val detail = detailsById[pokemonId]
-        val isLocked = pokemonId !in unlockedIds
+    private inner class FavoriteViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        val tvNum: TextView = itemView.findViewById(R.id.tvPokenum)
+        val tvName: TextView = itemView.findViewById(R.id.tvPokename)
+        val tvDesc: TextView = itemView.findViewById(R.id.tvDescripcionPokemon)
+        val ivImage: ImageView = itemView.findViewById(R.id.ivPokeimage)
+        val btnFav: ImageButton = itemView.findViewById(R.id.btnfav)
+        val tvType1: TextView = itemView.findViewById(R.id.tvtype1)
+        val tvType2: TextView = itemView.findViewById(R.id.tvtype2)
+        @Volatile
+        var boundSpriteUrl: String? = null
+    }
 
-        val tvNum = tagView.findViewById<TextView>(R.id.tvPokenum)
-        val tvName = tagView.findViewById<TextView>(R.id.tvPokename)
-        val tvDesc = tagView.findViewById<TextView>(R.id.tvDescripcionPokemon)
-        val ivImage = tagView.findViewById<ImageView>(R.id.ivPokeimage)
-        val btnFav = tagView.findViewById<ImageButton>(R.id.btnfav)
-        val tvType1 = tagView.findViewById<TextView>(R.id.tvtype1)
-        val tvType2 = tagView.findViewById<TextView>(R.id.tvtype2)
+    private inner class FavoritesAdapter : RecyclerView.Adapter<FavoriteViewHolder>() {
 
-        tagView.tag = pokemonId
-        tvNum.text = String.format(Locale.US, "#%03d", pokemonId)
+        private var ids: List<Int> = emptyList()
 
-        btnFav.visibility = View.VISIBLE
-        btnFav.setImageResource(android.R.drawable.btn_star_big_on)
-        btnFav.setOnClickListener {
-            PokemonFavoriteStore.setFavorite(this, pokemonId, false)
-            favoriteIds = favoriteIds.filterNot { it == pokemonId }
-            renderFilteredCards()
+        init {
+            setHasStableIds(true)
         }
 
-        val bitmap = spritesById[pokemonId]
-        if (bitmap != null) {
-            ivImage.setImageBitmap(bitmap)
-        } else {
-            ivImage.setImageResource(R.mipmap.ic_launcher)
+        fun submitIds(newIds: List<Int>) {
+            ids = newIds
+            notifyDataSetChanged()
         }
 
-        if (isLocked) {
-            tvName.text = "???"
-            tvDesc.text = "Escanea este Pokémon para desbloquear"
-            ivImage.setColorFilter(Color.BLACK, PorterDuff.Mode.SRC_IN)
-            bindLockedTypes(tvType1, tvType2)
-            tagView.setOnClickListener {
-                Toast.makeText(this, "Este Pokémon está bloqueado", Toast.LENGTH_LONG).show()
+        override fun getItemId(position: Int): Long = ids[position].toLong()
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): FavoriteViewHolder {
+            val view = LayoutInflater.from(parent.context)
+                .inflate(R.layout.pokemon_tag, parent, false)
+            val holder = FavoriteViewHolder(view)
+
+            holder.btnFav.visibility = View.VISIBLE
+            holder.btnFav.setImageResource(android.R.drawable.btn_star_big_on)
+            holder.btnFav.setOnClickListener {
+                val pos = holder.bindingAdapterPosition
+                if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
+                val pokemonId = ids[pos]
+                PokemonFavoriteStore.setFavorite(this@Favorites, pokemonId, false)
+                favoriteIds = favoriteIds.filterNot { it == pokemonId }
+                renderFilteredCards()
             }
-        } else {
-            ivImage.clearColorFilter()
-            tvName.text = detail?.name ?: "Pokémon #$pokemonId"
-            tvDesc.text = if (detail != null) {
-                String.format(Locale.US, "Altura: %.1f m • Peso: %.1f kg", detail.heightMeters, detail.weightKg)
+
+            holder.itemView.setOnClickListener {
+                val pos = holder.bindingAdapterPosition
+                if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
+                val pokemonId = ids[pos]
+                if (pokemonId !in unlockedIds) {
+                    Toast.makeText(this@Favorites, "Este Pokémon está bloqueado", Toast.LENGTH_LONG).show()
+                } else {
+                    val detail = detailsById[pokemonId]
+                    openPokeInfo(
+                        id = pokemonId,
+                        name = detail?.name ?: "Pokémon #$pokemonId",
+                        tipo1 = detail?.types?.getOrNull(0),
+                        tipo2 = detail?.types?.getOrNull(1)
+                    )
+                }
+            }
+
+            return holder
+        }
+
+        override fun getItemCount(): Int = ids.size
+
+        override fun onBindViewHolder(holder: FavoriteViewHolder, position: Int) {
+            val pokemonId = ids[position]
+            val detail = detailsById[pokemonId]
+            val isLocked = pokemonId !in unlockedIds
+
+            holder.tvNum.text = "#${pokemonId.toString().padStart(3, '0')}"
+
+            if (isLocked) {
+                holder.tvName.text = "???"
+                holder.tvDesc.text = "Escanea este Pokémon para desbloquear"
+                holder.ivImage.colorFilter = LOCKED_COLOR_FILTER
+                bindLockedTypes(holder.tvType1, holder.tvType2)
             } else {
-                "Cargando..."
+                holder.ivImage.clearColorFilter()
+                holder.tvName.text = detail?.name ?: "Pokémon #$pokemonId"
+                holder.tvDesc.text = if (detail != null) {
+                    "Altura: ${detail.heightMeters} m • Peso: ${detail.weightKg} kg"
+                } else {
+                    "Sin datos locales"
+                }
+                bindUnlockedTypes(holder.tvType1, holder.tvType2, detail?.types.orEmpty())
             }
-            bindUnlockedTypes(tvType1, tvType2, detail?.types.orEmpty())
-            tagView.setOnClickListener {
-                openPokeInfo(
-                    id = pokemonId,
-                    name = detail?.name ?: "Pokémon #$pokemonId",
-                    tipo1 = detail?.types?.getOrNull(0),
-                    tipo2 = detail?.types?.getOrNull(1)
-                )
+
+            bindSprite(holder, detail?.spriteUrl)
+        }
+
+        override fun onViewRecycled(holder: FavoriteViewHolder) {
+            super.onViewRecycled(holder)
+            holder.boundSpriteUrl = null
+            holder.ivImage.setImageDrawable(null)
+        }
+
+        private fun bindSprite(holder: FavoriteViewHolder, spriteUrl: String?) {
+            holder.boundSpriteUrl = spriteUrl
+            if (spriteUrl.isNullOrBlank()) {
+                holder.ivImage.setImageDrawable(null)
+                return
+            }
+
+            val cached = PokemonImageCache.getFromMemory(spriteUrl, spriteTargetPx)
+            if (cached != null) {
+                holder.ivImage.setImageBitmap(cached)
+                return
+            }
+
+            holder.ivImage.setImageDrawable(null)
+            executor.execute {
+                if (holder.boundSpriteUrl != spriteUrl) return@execute
+                val bmp = runCatching {
+                    PokemonImageCache.loadBitmap(spriteUrl, maxSizePx = spriteTargetPx)
+                }.getOrNull() ?: return@execute
+
+                runOnUiThreadIfAlive {
+                    if (holder.boundSpriteUrl == spriteUrl) {
+                        holder.ivImage.setImageBitmap(bmp)
+                    }
+                }
             }
         }
     }
@@ -310,22 +356,27 @@ class Favorites : AppCompatActivity() {
     private fun bindLockedTypes(tvType1: TextView, tvType2: TextView) {
         tvType1.visibility = View.VISIBLE
         tvType1.text = "???"
-        ViewCompat.setBackgroundTintList(tvType1, ColorStateList.valueOf(Color.parseColor("#8C8C8C")))
+        ViewCompat.setBackgroundTintList(tvType1, LOCKED_BADGE_TINT)
         tvType2.visibility = View.GONE
     }
 
     private fun bindUnlockedTypes(tvType1: TextView, tvType2: TextView, types: List<String>) {
-        listOf(tvType1 to types.getOrNull(0), tvType2 to types.getOrNull(1)).forEach { (badge, type) ->
-            if (type != null) {
-                badge.visibility = View.VISIBLE
-                badge.text = type.uppercase(Locale.US)
-                ViewCompat.setBackgroundTintList(
-                    badge,
-                    ColorStateList.valueOf(PokemonTypeStyle.colorInt(this, type))
-                )
-            } else {
-                badge.visibility = View.GONE
-            }
+        val t1 = types.getOrNull(0)
+        if (t1 != null) {
+            tvType1.visibility = View.VISIBLE
+            tvType1.text = t1.uppercase(Locale.US)
+            ViewCompat.setBackgroundTintList(tvType1, PokemonTypeStyle.colorStateList(this, t1))
+        } else {
+            tvType1.visibility = View.GONE
+        }
+
+        val t2 = types.getOrNull(1)
+        if (t2 != null) {
+            tvType2.visibility = View.VISIBLE
+            tvType2.text = t2.uppercase(Locale.US)
+            ViewCompat.setBackgroundTintList(tvType2, PokemonTypeStyle.colorStateList(this, t2))
+        } else {
+            tvType2.visibility = View.GONE
         }
     }
 
@@ -340,6 +391,8 @@ class Favorites : AppCompatActivity() {
         )
     }
 
+    private fun dp(valor: Int): Int = (valor * resources.displayMetrics.density).toInt()
+
     private inline fun runOnUiThreadIfAlive(crossinline block: () -> Unit) {
         runOnUiThread {
             if (!isFinishing && !isDestroyed) {
@@ -350,10 +403,13 @@ class Favorites : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        rvFavorites.adapter = null
         executor.shutdownNow()
     }
 
     companion object {
-        private const val TAG = "Favorites"
+        private const val SPRITE_TARGET_DP = 72
+        private val LOCKED_COLOR_FILTER = PorterDuffColorFilter(Color.BLACK, PorterDuff.Mode.SRC_IN)
+        private val LOCKED_BADGE_TINT = ColorStateList.valueOf(Color.parseColor("#8C8C8C"))
     }
 }

@@ -42,7 +42,15 @@ internal class LocalTeamStorage(
 ) {
     private val encryptedFile = EncryptedAppFile(file, throwOnCorruption, onCorruption, keyProvider)
     private val lock = Any()
+    @Volatile
     private var cache: List<PokemonTeam>? = null
+
+    val isLoaded: Boolean
+        get() = cache != null
+
+    fun preload() {
+        synchronized(lock) { loadLocked() }
+    }
 
     fun getAllTeams(): List<PokemonTeam> =
         synchronized(lock) { loadLocked().sortedByDescending { it.updatedAt } }
@@ -181,6 +189,10 @@ object PokemonTeamStore {
     @Volatile
     private var storage: LocalTeamStorage? = null
 
+    val isLoaded: Boolean
+        get() = storage?.isLoaded == true
+
+    fun preload(context: Context) = getStorage(context).preload()
     fun getAllTeams(context: Context) = getStorage(context).getAllTeams()
     fun getTeamById(context: Context, teamId: String) = getStorage(context).getTeamById(teamId)
     fun searchTeams(context: Context, query: String) = getStorage(context).searchTeams(query)
