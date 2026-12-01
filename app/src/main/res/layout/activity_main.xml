@@ -8,17 +8,18 @@
     tools:context=".MainActivity">
 
     <!-- Capas del diseño: PNG de pantalla completa (1080x1920) apiladas -->
+
     <ImageView
         android:id="@+id/imageView9"
         android:layout_width="0dp"
         android:layout_height="0dp"
         android:contentDescription="@null"
         android:scaleType="fitXY"
-        app:srcCompat="@drawable/centro"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        app:layout_constraintTop_toTopOf="parent"
+        app:srcCompat="@drawable/centro" />
 
     <!-- Pantalla de la cámara: marco gris con la vista previa de CameraX -->
 
@@ -43,7 +44,7 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:background="#000000"
-            app:scaleType="fillCenter" >
+            app:scaleType="fillCenter">
 
         </androidx.camera.view.PreviewView>
     </FrameLayout>
@@ -54,11 +55,11 @@
         android:layout_height="0dp"
         android:contentDescription="@null"
         android:scaleType="fitXY"
-        app:srcCompat="@drawable/arriba_enfrente"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        app:layout_constraintTop_toTopOf="parent"
+        app:srcCompat="@drawable/arriba_enfrente" />
 
     <ImageView
         android:id="@+id/imageView2"
@@ -66,33 +67,35 @@
         android:layout_height="0dp"
         android:contentDescription="@null"
         android:scaleType="fitXY"
-        app:srcCompat="@drawable/abajo_atras"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        app:layout_constraintTop_toTopOf="parent"
+        app:srcCompat="@drawable/abajo_atras" />
+
     <ImageView
         android:id="@+id/imageView5"
         android:layout_width="0dp"
         android:layout_height="0dp"
         android:contentDescription="@null"
         android:scaleType="fitXY"
-        app:srcCompat="@drawable/arriba_derecha"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        app:layout_constraintTop_toTopOf="parent"
+        app:srcCompat="@drawable/arriba_derecha" />
+
     <ImageView
         android:id="@+id/imageView6"
         android:layout_width="0dp"
         android:layout_height="0dp"
         android:contentDescription="@null"
         android:scaleType="fitXY"
-        app:srcCompat="@drawable/abajo_derecha"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        app:layout_constraintTop_toTopOf="parent"
+        app:srcCompat="@drawable/abajo_derecha" />
 
     <ImageView
         android:id="@+id/imageView7"
@@ -100,11 +103,11 @@
         android:layout_height="0dp"
         android:contentDescription="@null"
         android:scaleType="fitXY"
-        app:srcCompat="@drawable/abajo_izquierda"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        app:layout_constraintTop_toTopOf="parent"
+        app:srcCompat="@drawable/abajo_izquierda" />
 
     <ImageView
         android:id="@+id/imageView8"
@@ -112,11 +115,11 @@
         android:layout_height="0dp"
         android:contentDescription="@null"
         android:scaleType="fitXY"
-        app:srcCompat="@drawable/arriba_izquierda"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        app:layout_constraintTop_toTopOf="parent"
+        app:srcCompat="@drawable/arriba_izquierda" />
 
     <!-- Áreas clickeables transparentes sobre los rectángulos de colores de fondo -->
     <View
@@ -195,5 +198,13 @@
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent" />
+
+    <ImageView
+        android:id="@+id/imageView3"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        app:layout_constraintStart_toStartOf="@+id/imageView9"
+        app:layout_constraintTop_toTopOf="@+id/imageView9"
+        app:srcCompat="@drawable/top" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>
